@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">GlassHome</string>
+    <string name="search_pill_label">Cari</string>
+    <string name="done_label">Selesai</string>
+    <string name="settings_title">GT 50 Pro Launcher Lab</string>
+    <string name="spotlight_placeholder">Cari aplikasi, kontak, atau file…</string>
+</resources>

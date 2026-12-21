@@ -1,0 +1,6 @@
+{
+  "name": "GlassHome",
+  "description": "iOS 26 Liquid Glass Home Launcher optimized for Infinix GT 50 Pro (144Hz, Atmo offline wallpaper engine, Smart Stack, and Spotlight search).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
