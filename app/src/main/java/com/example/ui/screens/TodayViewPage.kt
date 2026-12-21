@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material3.Icon
@@ -74,6 +75,7 @@ import kotlinx.coroutines.delay
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
+import kotlin.math.roundToInt
 
 @Composable
 fun TodayViewPage(
@@ -84,6 +86,7 @@ fun TodayViewPage(
     weeklyScreenTimeHours: List<Pair<String, Float>>,
     onToggleReminder: (String) -> Unit,
     onAddReminder: (String) -> Unit,
+    onDeleteReminder: (String) -> Unit,
     onOpenWidgetLab: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -160,7 +163,8 @@ fun TodayViewPage(
                     glassMode = glassMode,
                     reminders = reminders,
                     onToggleReminder = onToggleReminder,
-                    onAddReminder = onAddReminder
+                    onAddReminder = onAddReminder,
+                    onDeleteReminder = onDeleteReminder
                 )
             }
         }
@@ -305,7 +309,8 @@ private fun InteractiveRemindersWidget(
     glassMode: GlassMaterialMode,
     reminders: List<ReminderItem>,
     onToggleReminder: (String) -> Unit,
-    onAddReminder: (String) -> Unit
+    onAddReminder: (String) -> Unit,
+    onDeleteReminder: (String) -> Unit
 ) {
     var draftTitle by remember { mutableStateOf("") }
 
@@ -336,36 +341,56 @@ private fun InteractiveRemindersWidget(
             }
             Spacer(modifier = Modifier.height(8.dp))
 
-            reminders.take(5).forEach { item ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable { onToggleReminder(item.id) }
-                        .padding(vertical = 7.dp, horizontal = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = if (item.isCompleted) {
-                            Icons.Rounded.CheckCircle
-                        } else {
-                            Icons.Rounded.RadioButtonUnchecked
-                        },
-                        contentDescription = item.title,
-                        tint = if (item.isCompleted) CyanRefraction else TextSecondaryLight,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text(
-                        text = item.title,
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            textDecoration = if (item.isCompleted) TextDecoration.LineThrough else TextDecoration.None
-                        ),
-                        color = if (item.isCompleted) Color.White.copy(alpha = 0.48f) else Color.White.copy(alpha = 0.92f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
+            if (reminders.isEmpty()) {
+                Text(
+                    text = "Belum ada pengingat. Tambahkan di bawah.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextTertiaryLight,
+                    modifier = Modifier.padding(vertical = 6.dp)
+                )
+            } else {
+                reminders.forEach { item ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onToggleReminder(item.id) }
+                            .padding(start = 2.dp, top = 2.dp, bottom = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = if (item.isCompleted) {
+                                Icons.Rounded.CheckCircle
+                            } else {
+                                Icons.Rounded.RadioButtonUnchecked
+                            },
+                            contentDescription = item.title,
+                            tint = if (item.isCompleted) CyanRefraction else TextSecondaryLight,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = item.title,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                textDecoration = if (item.isCompleted) TextDecoration.LineThrough else TextDecoration.None
+                            ),
+                            color = if (item.isCompleted) Color.White.copy(alpha = 0.48f) else Color.White.copy(alpha = 0.92f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = { onDeleteReminder(item.id) },
+                            modifier = Modifier.testTag("delete_reminder_${item.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Hapus ${item.title}",
+                                tint = TextTertiaryLight,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
                 }
             }
 
@@ -441,6 +466,17 @@ private fun WeeklyScreenTimeWidget(
         )
     }
 
+    val summaryStats = remember(weeklyData) {
+        val count = weeklyData.size.coerceAtLeast(1)
+        val total = weeklyData.sumOf { it.second.toDouble() }.toFloat()
+        val avg = total / count
+        val avgHrs = avg.toInt()
+        val avgMins = ((avg - avgHrs) * 60f).roundToInt().coerceIn(0, 59)
+        val latest = weeklyData.lastOrNull()?.second ?: avg
+        val deltaPct = if (avg > 0.05f) (((latest - avg) / avg) * 100f).roundToInt() else 0
+        Triple("${avgHrs}j ${avgMins}m", total, deltaPct)
+    }
+
     LiquidGlassContainer(
         glassMode = glassMode,
         modifier = Modifier.fillMaxWidth()
@@ -453,25 +489,31 @@ private fun WeeklyScreenTimeWidget(
             ) {
                 Column {
                     Text(
-                        text = "DURASI LAYAR",
+                        text = "DURASI LAYAR • RATA-RATA HARIAN",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 0.8.sp,
                         color = Color(0xFFA5B4FC)
                     )
                     Text(
-                        text = "4j 18m",
+                        text = summaryStats.first,
                         fontFamily = OutfitFontFamily,
                         fontWeight = FontWeight.Bold,
                         fontSize = 20.sp,
                         color = Color.White
                     )
                 }
+                val deltaPct = summaryStats.third
+                val deltaLabel = when {
+                    deltaPct < 0 -> "↓ ${-deltaPct}% vs rata-rata"
+                    deltaPct > 0 -> "↑ ${deltaPct}% vs rata-rata"
+                    else -> "Stabil minggu ini"
+                }
                 Text(
-                    text = "↓ 12% minggu ini",
+                    text = "$deltaLabel • Total ${"%.1f".format(summaryStats.second)}j",
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
-                    color = MintCharge
+                    color = if (deltaPct <= 0) MintCharge else AmberSun
                 )
             }
             Spacer(modifier = Modifier.height(12.dp))
@@ -519,17 +561,27 @@ private fun WorldClockWidget(glassMode: GlassMaterialMode) {
     var nowUtc by remember { mutableStateOf(ZonedDateTime.now()) }
     LaunchedEffect(Unit) {
         while (true) {
-            nowUtc = ZonedDateTime.now()
-            delay(1_000L)
+            val current = ZonedDateTime.now()
+            nowUtc = current
+            val millisIntoMinute = current.second * 1000L + (current.nano / 1_000_000L)
+            delay((60_000L - millisIntoMinute).coerceAtLeast(250L))
         }
     }
 
     val fmt = remember { DateTimeFormatter.ofPattern("HH:mm") }
     val cities = remember(nowUtc) {
+        val jktZone = ZoneId.of("Asia/Jakarta")
+        val jktNow = nowUtc.withZoneSameInstant(jktZone)
+        fun cityInfo(code: String, zoneId: String): Triple<String, String, String> {
+            val targetNow = nowUtc.withZoneSameInstant(ZoneId.of(zoneId))
+            val diffHours = (targetNow.offset.totalSeconds - jktNow.offset.totalSeconds) / 3600
+            val offsetLabel = if (diffHours >= 0) "+${diffHours}j" else "${diffHours}j"
+            return Triple(code, offsetLabel, targetNow.format(fmt))
+        }
         listOf(
-            Triple("JKT", "+0j", nowUtc.withZoneSameInstant(ZoneId.of("Asia/Jakarta")).format(fmt)),
-            Triple("TYO", "+2j", nowUtc.withZoneSameInstant(ZoneId.of("Asia/Tokyo")).format(fmt)),
-            Triple("LON", "-7j", nowUtc.withZoneSameInstant(ZoneId.of("Europe/London")).format(fmt))
+            cityInfo("JKT", "Asia/Jakarta"),
+            cityInfo("TYO", "Asia/Tokyo"),
+            cityInfo("LON", "Europe/London")
         )
     }
 

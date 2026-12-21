@@ -8,18 +8,22 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.LauncherPreferencesRepository
+import com.example.data.PackageInstallSessionListener
 import com.example.data.SystemBridgeRepository
 import com.example.model.AppCategory
 import com.example.model.AppEntry
 import com.example.model.AppFolder
+import com.example.model.AppInstallState
 import com.example.model.AtmoEffect
 import com.example.model.AtmoWallpaperConfig
 import com.example.model.DeviceBatteryRing
 import com.example.model.DockSlot
 import com.example.model.GlassMaterialMode
+import com.example.model.HomePageItem
 import com.example.model.IconStyleMode
 import com.example.model.LauncherUiState
 import com.example.model.LockClockStyle
+import com.example.model.PendingAppInstall
 import com.example.model.ReminderItem
 import com.example.model.SpotlightFile
 import com.example.model.TodayWidgetConfig
@@ -29,8 +33,11 @@ import com.example.model.XosSetupChecklist
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -44,12 +51,41 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private val _uiState = MutableStateFlow(LauncherUiState())
     val uiState: StateFlow<LauncherUiState> = _uiState.asStateFlow()
 
+    private val _navigateToPageEvents = MutableSharedFlow<Int>(extraBufferCapacity = 2)
+    val navigateToPageEvents: SharedFlow<Int> = _navigateToPageEvents.asSharedFlow()
+
     private var spotlightSearchJob: Job? = null
+    private var autoRotateJob: Job? = null
+    private var simulatedInstallJob: Job? = null
+    private var isAppInForeground: Boolean = true
+
+    private val packageInstallListener = object : PackageInstallSessionListener {
+        override fun onSessionCreatedOrUpdated(install: PendingAppInstall) {
+            upsertPendingInstall(install)
+        }
+
+        override fun onSessionProgressChanged(sessionId: Int, progress: Float) {
+            updatePendingInstallProgress(sessionId, progress)
+        }
+
+        override fun onSessionFinished(sessionId: Int, success: Boolean) {
+            removePendingInstall(sessionId)
+            if (success) {
+                refreshInstalledAppsAndTelemetry()
+            }
+        }
+    }
 
     init {
         observePreferences()
         refreshInstalledAppsAndTelemetry()
-        startAutoRotateTicker()
+        syncAutoRotateTicker()
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        systemBridge.stopPackageInstallListener()
+        simulatedInstallJob?.cancel()
     }
 
     private fun observePreferences() {
@@ -57,24 +93,83 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             prefsRepo.settingsFlow.collect { saved ->
                 _uiState.update { current ->
                     val updatedFolders = saved.customFolders ?: current.folders
+                    val updatedPages = computeHomePages(
+                        apps = current.installedApps,
+                        dockSlots = current.dockSlots,
+                        folders = updatedFolders,
+                        hiddenPackages = saved.hiddenHomePackages,
+                        pendingInstalls = current.pendingInstalls
+                    )
                     current.copy(
                         iconStyleMode = saved.iconStyleMode,
                         iconTintColor = saved.iconTintColor,
+                        iconScale = saved.iconScale,
                         glassMaterialMode = saved.glassMaterialMode,
                         wallpaperConfig = saved.wallpaperConfig,
                         widgetConfig = saved.widgetConfig,
                         reminders = saved.reminders,
                         folders = updatedFolders,
+                        hiddenHomePackages = saved.hiddenHomePackages,
+                        homePages = if (current.installedApps.isNotEmpty() || current.pendingInstalls.isNotEmpty()) {
+                            updatedPages
+                        } else {
+                            current.homePages
+                        },
                         xosChecklist = XosSetupChecklist(
                             isDefaultHome = systemBridge.isDefaultHomeApp(),
                             autoStartConfirmed = saved.autoStartConfirmed,
-                            batteryUnrestrictedConfirmed = saved.batteryUnrestrictedConfirmed,
-                            refreshRate144Confirmed = saved.refreshRate144Confirmed
+                            batteryUnrestrictedConfirmed = saved.batteryUnrestrictedConfirmed ||
+                                systemBridge.isBatteryOptimizationIgnored(),
+                            refreshRate144Confirmed = saved.refreshRate144Confirmed ||
+                                current.telemetry.refreshRateHz >= 120
                         )
                     )
                 }
+                syncAutoRotateTicker()
             }
         }
+    }
+
+    private fun computeHomePages(
+        apps: List<AppEntry>,
+        dockSlots: List<DockSlot>,
+        folders: List<AppFolder>,
+        hiddenPackages: Set<String>,
+        pendingInstalls: List<PendingAppInstall>
+    ): List<List<HomePageItem>> {
+        val dockPackages = dockSlots.mapNotNull { it.packageName }.toSet()
+        val folderPackages = folders.flatMap { it.packageNames }.toSet()
+        val looseApps = apps.filterNot {
+            it.packageName in dockPackages ||
+                it.packageName in folderPackages ||
+                it.packageName in hiddenPackages
+        }
+
+        // Page 1 (index 0): Smart Stack + 16 slots (4x4)
+        val page1Folders = folders.filter { it.pageIndex == 1 }.take(16).map { HomePageItem.FolderItem(it) }
+        val page1AppCapacity = (16 - page1Folders.size).coerceAtLeast(0)
+        val page1Apps = looseApps.take(page1AppCapacity).map { HomePageItem.AppItem(it) }
+        val page1 = (page1Folders + page1Apps).toMutableList()
+
+        // Pages 2..N (indices 1..): full 4x6 = 24 slots per page
+        val extraFolders = folders.filter { it.pageIndex >= 2 }.map { HomePageItem.FolderItem(it) }
+        val remainingApps = looseApps.drop(page1Apps.size).map { HomePageItem.AppItem(it) }
+        val extraPages = (extraFolders + remainingApps).chunked(24).map { it.toMutableList() }
+
+        val pages = mutableListOf(page1).apply { addAll(extraPages) }
+
+        // Place active installing placeholders into the last Home page with free slot, or create a new Home page
+        pendingInstalls.forEach { pending ->
+            val lastPage = pages.last()
+            val lastCapacity = if (pages.size == 1) 16 else 24
+            if (lastPage.size < lastCapacity) {
+                lastPage.add(HomePageItem.InstallingItem(pending))
+            } else {
+                pages.add(mutableListOf(HomePageItem.InstallingItem(pending)))
+            }
+        }
+
+        return pages.map { it.toList() }
     }
 
     fun refreshInstalledAppsAndTelemetry() {
@@ -90,13 +185,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
             val defaultFolders = buildDefaultFolders(gridCandidates)
             val activeFolders = _uiState.value.folders.ifEmpty { defaultFolders }
-            val folderPackages = activeFolders.flatMap { it.packageNames }.toSet()
-            val looseApps = gridCandidates.filterNot { it.packageName in folderPackages }
-
-            // Home 1 has 16 icon slots (4x4 below Smart Stack), Home 2 has 16 icon slots (4x4)
-            val home1SlotCount = (16 - activeFolders.count { it.pageIndex == 1 }).coerceAtLeast(8)
-            val home1Apps = looseApps.take(home1SlotCount)
-            val home2Apps = looseApps.drop(home1SlotCount).take(16)
+            val computedPages = computeHomePages(
+                apps = apps,
+                dockSlots = dockSlots,
+                folders = activeFolders,
+                hiddenPackages = _uiState.value.hiddenHomePackages,
+                pendingInstalls = _uiState.value.pendingInstalls
+            )
 
             val rings = listOf(
                 DeviceBatteryRing("phone", "HP", "GT50", telemetry.batteryPercent, telemetry.isCharging),
@@ -109,8 +204,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 it.copy(
                     isLoading = false,
                     installedApps = apps,
-                    home1Apps = home1Apps,
-                    home2Apps = home2Apps,
+                    homePages = computedPages,
                     folders = activeFolders,
                     dockSlots = dockSlots,
                     telemetry = telemetry,
@@ -118,7 +212,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     hasContactsPermission = contactsGranted,
                     hasMediaPermission = mediaGranted,
                     xosChecklist = it.xosChecklist.copy(
-                        isDefaultHome = systemBridge.isDefaultHomeApp()
+                        isDefaultHome = systemBridge.isDefaultHomeApp(),
+                        batteryUnrestrictedConfirmed = it.xosChecklist.batteryUnrestrictedConfirmed ||
+                            systemBridge.isBatteryOptimizationIgnored(),
+                        refreshRate144Confirmed = it.xosChecklist.refreshRate144Confirmed ||
+                            telemetry.refreshRateHz >= 120
                     )
                 )
             }
@@ -134,15 +232,37 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    private fun startAutoRotateTicker() {
-        viewModelScope.launch {
+    fun setAppForegroundActive(active: Boolean) {
+        if (active) {
+            systemBridge.startPackageInstallListener(packageInstallListener)
+        } else {
+            systemBridge.stopPackageInstallListener()
+        }
+        if (isAppInForeground == active) return
+        isAppInForeground = active
+        syncAutoRotateTicker()
+    }
+
+    private fun syncAutoRotateTicker() {
+        val cfg = _uiState.value.wallpaperConfig
+        val shouldRun = isAppInForeground && cfg.autoRotatePlaylist && cfg.playlist.size > 1
+        if (!shouldRun) {
+            autoRotateJob?.cancel()
+            autoRotateJob = null
+            return
+        }
+        if (autoRotateJob?.isActive == true) return
+        autoRotateJob = viewModelScope.launch {
             while (isActive) {
                 delay(5_000L)
-                val cfg = _uiState.value.wallpaperConfig
-                if (cfg.autoRotatePlaylist && cfg.playlist.size > 1) {
-                    val idx = cfg.playlist.indexOfFirst { it.id == cfg.activeSource.id }
-                    val next = cfg.playlist[(idx + 1) % cfg.playlist.size]
-                    updateWallpaperConfig(cfg.copy(activeSource = next))
+                if (!isAppInForeground) break
+                val currentCfg = _uiState.value.wallpaperConfig
+                if (!currentCfg.autoRotatePlaylist || currentCfg.playlist.size <= 1) break
+                val idx = currentCfg.playlist.indexOfFirst { it.id == currentCfg.activeSource.id }
+                val next = currentCfg.playlist[(idx + 1) % currentCfg.playlist.size]
+                // Update active playlist source in memory to avoid writing DataStore every 5s
+                _uiState.update {
+                    it.copy(wallpaperConfig = it.wallpaperConfig.copy(activeSource = next))
                 }
             }
         }
@@ -156,7 +276,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 telemetry = telemetry,
                 hasContactsPermission = systemBridge.hasContactsPermission(),
                 hasMediaPermission = systemBridge.hasMediaPermission(),
-                xosChecklist = it.xosChecklist.copy(isDefaultHome = systemBridge.isDefaultHomeApp())
+                xosChecklist = it.xosChecklist.copy(
+                    isDefaultHome = systemBridge.isDefaultHomeApp(),
+                    batteryUnrestrictedConfirmed = it.xosChecklist.batteryUnrestrictedConfirmed ||
+                        systemBridge.isBatteryOptimizationIgnored(),
+                    refreshRate144Confirmed = it.xosChecklist.refreshRate144Confirmed ||
+                        telemetry.refreshRateHz >= 120
+                )
             )
         }
     }
@@ -175,11 +301,189 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun enterEditMode() {
-        _uiState.update { it.copy(isEditMode = true, openFolder = null) }
+        _uiState.update {
+            it.copy(
+                isEditMode = true,
+                openFolder = null,
+                openAppLibraryCategory = null
+            )
+        }
     }
 
     fun exitEditMode() {
         _uiState.update { it.copy(isEditMode = false) }
+    }
+
+    fun hideAppFromHome(app: AppEntry) {
+        val updatedHidden = _uiState.value.hiddenHomePackages + app.packageName
+        val state = _uiState.value
+        val updatedPages = computeHomePages(
+            apps = state.installedApps,
+            dockSlots = state.dockSlots,
+            folders = state.folders,
+            hiddenPackages = updatedHidden,
+            pendingInstalls = state.pendingInstalls
+        )
+        _uiState.update {
+            it.copy(
+                hiddenHomePackages = updatedHidden,
+                homePages = updatedPages
+            )
+        }
+        viewModelScope.launch { prefsRepo.saveHiddenHomePackages(updatedHidden) }
+    }
+
+    fun restoreHiddenHomeApps() {
+        val state = _uiState.value
+        val updatedPages = computeHomePages(
+            apps = state.installedApps,
+            dockSlots = state.dockSlots,
+            folders = state.folders,
+            hiddenPackages = emptySet(),
+            pendingInstalls = state.pendingInstalls
+        )
+        _uiState.update {
+            it.copy(
+                hiddenHomePackages = emptySet(),
+                homePages = updatedPages
+            )
+        }
+        viewModelScope.launch { prefsRepo.saveHiddenHomePackages(emptySet()) }
+    }
+
+    fun dissolveFolder(folderId: String) {
+        val state = _uiState.value
+        val updatedFolders = state.folders.filterNot { it.id == folderId }
+        val updatedPages = computeHomePages(
+            apps = state.installedApps,
+            dockSlots = state.dockSlots,
+            folders = updatedFolders,
+            hiddenPackages = state.hiddenHomePackages,
+            pendingInstalls = state.pendingInstalls
+        )
+        _uiState.update {
+            it.copy(
+                folders = updatedFolders,
+                openFolder = if (it.openFolder?.id == folderId) null else it.openFolder,
+                homePages = updatedPages
+            )
+        }
+        viewModelScope.launch { prefsRepo.saveFolders(updatedFolders) }
+    }
+
+    private fun upsertPendingInstall(install: PendingAppInstall) {
+        _uiState.update { state ->
+            val exists = state.pendingInstalls.any { it.sessionId == install.sessionId }
+            val updatedPending = if (exists) {
+                state.pendingInstalls.map { if (it.sessionId == install.sessionId) install else it }
+            } else {
+                state.pendingInstalls + install
+            }
+            val updatedPages = computeHomePages(
+                apps = state.installedApps,
+                dockSlots = state.dockSlots,
+                folders = state.folders,
+                hiddenPackages = state.hiddenHomePackages,
+                pendingInstalls = updatedPending
+            )
+            state.copy(pendingInstalls = updatedPending, homePages = updatedPages)
+        }
+    }
+
+    private fun updatePendingInstallProgress(sessionId: Int, progress: Float) {
+        val clamped = progress.coerceIn(0f, 1f)
+        val nextState = when {
+            clamped >= 0.90f -> AppInstallState.INSTALLING
+            clamped > 0.01f -> AppInstallState.DOWNLOADING
+            else -> AppInstallState.WAITING
+        }
+        _uiState.update { state ->
+            val existing = state.pendingInstalls.firstOrNull { it.sessionId == sessionId }
+                ?: PendingAppInstall(
+                    sessionId = sessionId,
+                    packageName = "session.$sessionId",
+                    appLabel = "Aplikasi Baru",
+                    progress = clamped,
+                    state = nextState
+                )
+            val updatedItem = existing.copy(progress = clamped, state = nextState)
+            val updatedPending = if (state.pendingInstalls.any { it.sessionId == sessionId }) {
+                state.pendingInstalls.map { if (it.sessionId == sessionId) updatedItem else it }
+            } else {
+                state.pendingInstalls + updatedItem
+            }
+            val updatedPages = computeHomePages(
+                apps = state.installedApps,
+                dockSlots = state.dockSlots,
+                folders = state.folders,
+                hiddenPackages = state.hiddenHomePackages,
+                pendingInstalls = updatedPending
+            )
+            state.copy(pendingInstalls = updatedPending, homePages = updatedPages)
+        }
+    }
+
+    private fun removePendingInstall(sessionId: Int) {
+        _uiState.update { state ->
+            val updatedPending = state.pendingInstalls.filterNot { it.sessionId == sessionId }
+            val updatedPages = computeHomePages(
+                apps = state.installedApps,
+                dockSlots = state.dockSlots,
+                folders = state.folders,
+                hiddenPackages = state.hiddenHomePackages,
+                pendingInstalls = updatedPending
+            )
+            state.copy(pendingInstalls = updatedPending, homePages = updatedPages)
+        }
+    }
+
+    fun simulateAppInstall() {
+        val simSessionId = -999
+        simulatedInstallJob?.cancel()
+        val initialInstall = PendingAppInstall(
+            sessionId = simSessionId,
+            packageName = "com.glasshome.demo.liquidnotes",
+            appLabel = "Liquid Notes",
+            progress = 0f,
+            state = AppInstallState.WAITING
+        )
+        _uiState.update { state ->
+            val withoutOld = state.pendingInstalls.filterNot { it.sessionId == simSessionId }
+            val updatedPending = withoutOld + initialInstall
+            val updatedPages = computeHomePages(
+                apps = state.installedApps,
+                dockSlots = state.dockSlots,
+                folders = state.folders,
+                hiddenPackages = state.hiddenHomePackages,
+                pendingInstalls = updatedPending
+            )
+            state.copy(
+                isSettingsOpen = false,
+                isEditMode = false,
+                pendingInstalls = updatedPending,
+                homePages = updatedPages
+            )
+        }
+
+        val targetHomeIndex = _uiState.value.homePages.indexOfLast { page ->
+            page.any { it is HomePageItem.InstallingItem && it.pending.sessionId == simSessionId }
+        }.coerceAtLeast(0)
+        _navigateToPageEvents.tryEmit(1 + targetHomeIndex)
+
+        simulatedInstallJob = viewModelScope.launch {
+            delay(950L)
+            var progress = 0.04f
+            while (progress < 0.89f && isActive) {
+                updatePendingInstallProgress(simSessionId, progress)
+                delay(75L)
+                progress += 0.03f
+            }
+            updatePendingInstallProgress(simSessionId, 0.94f)
+            delay(450L)
+            updatePendingInstallProgress(simSessionId, 1.0f)
+            delay(500L)
+            removePendingInstall(simSessionId)
+        }
     }
 
     fun openFolder(folder: AppFolder) {
@@ -206,6 +510,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 isEditMode = false,
                 isSettingsOpen = false,
                 openFolder = null,
+                openAppLibraryCategory = null,
                 hasContactsPermission = systemBridge.hasContactsPermission(),
                 hasMediaPermission = systemBridge.hasMediaPermission()
             )
@@ -288,7 +593,15 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             it.copy(
                 isSettingsOpen = true,
                 isEditMode = false,
-                xosChecklist = it.xosChecklist.copy(isDefaultHome = systemBridge.isDefaultHomeApp())
+                openFolder = null,
+                openAppLibraryCategory = null,
+                xosChecklist = it.xosChecklist.copy(
+                    isDefaultHome = systemBridge.isDefaultHomeApp(),
+                    batteryUnrestrictedConfirmed = it.xosChecklist.batteryUnrestrictedConfirmed ||
+                        systemBridge.isBatteryOptimizationIgnored(),
+                    refreshRate144Confirmed = it.xosChecklist.refreshRate144Confirmed ||
+                        it.telemetry.refreshRateHz >= 120
+                )
             )
         }
     }
@@ -307,6 +620,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { prefsRepo.setIconTintColor(color) }
     }
 
+    fun setIconScale(scale: Float) {
+        val clamped = scale.coerceIn(0.80f, 1.20f)
+        _uiState.update { it.copy(iconScale = clamped) }
+        viewModelScope.launch { prefsRepo.setIconScale(clamped) }
+    }
+
     fun setGlassMaterialMode(mode: GlassMaterialMode) {
         _uiState.update { it.copy(glassMaterialMode = mode) }
         viewModelScope.launch { prefsRepo.setGlassMaterialMode(mode) }
@@ -319,6 +638,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun updateWallpaperConfig(config: AtmoWallpaperConfig) {
         _uiState.update { it.copy(wallpaperConfig = config) }
+        syncAutoRotateTicker()
         viewModelScope.launch { prefsRepo.saveWallpaperConfig(config) }
     }
 
@@ -343,6 +663,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 isSettingsOpen = false,
                 isSpotlightOpen = false,
                 openFolder = null,
+                openAppLibraryCategory = null,
                 isEditMode = false,
                 isLockScreenPreview = true
             )
@@ -416,6 +737,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             isCompleted = false
         )
         val updated = listOf(newItem) + _uiState.value.reminders
+        _uiState.update { it.copy(reminders = updated) }
+        viewModelScope.launch { prefsRepo.saveReminders(updated) }
+    }
+
+    fun deleteReminder(id: String) {
+        val updated = _uiState.value.reminders.filterNot { it.id == id }
         _uiState.update { it.copy(reminders = updated) }
         viewModelScope.launch { prefsRepo.saveReminders(updated) }
     }

@@ -157,6 +157,9 @@ data class DeviceBatteryRing(
 data class DeviceTelemetry(
     val deviceName: String = "Infinix GT 50 Pro",
     val chipName: String = "Dimensity 8400 Ultimate",
+    val androidVersionLabel: String = "Android 16",
+    val screenWidthPx: Int = 1208,
+    val screenHeightPx: Int = 2644,
     val batteryCapacityMah: Int = 6500,
     val batteryPercent: Int = 84,
     val isCharging: Boolean = false,
@@ -197,16 +200,53 @@ data class XosSetupChecklist(
     val refreshRate144Confirmed: Boolean = false
 )
 
+enum class AppInstallState {
+    WAITING,
+    DOWNLOADING,
+    INSTALLING
+}
+
+@Immutable
+data class PendingAppInstall(
+    val sessionId: Int,
+    val packageName: String,
+    val appLabel: String,
+    val progress: Float = 0f,
+    val state: AppInstallState = AppInstallState.WAITING
+)
+
+@Immutable
+sealed interface HomePageItem {
+    val stableKey: String
+
+    @Immutable
+    data class FolderItem(val folder: AppFolder) : HomePageItem {
+        override val stableKey: String = "folder_${folder.id}"
+    }
+
+    @Immutable
+    data class AppItem(val app: AppEntry) : HomePageItem {
+        override val stableKey: String = "app_${app.packageName}_${app.activityName}"
+    }
+
+    @Immutable
+    data class InstallingItem(val pending: PendingAppInstall) : HomePageItem {
+        override val stableKey: String = "install_${pending.sessionId}"
+    }
+}
+
 @Immutable
 data class LauncherUiState(
     val isLoading: Boolean = true,
     val installedApps: List<AppEntry> = emptyList(),
-    val home1Apps: List<AppEntry> = emptyList(),
-    val home2Apps: List<AppEntry> = emptyList(),
+    val homePages: List<List<HomePageItem>> = listOf(emptyList()),
+    val pendingInstalls: List<PendingAppInstall> = emptyList(),
     val folders: List<AppFolder> = emptyList(),
+    val hiddenHomePackages: Set<String> = emptySet(),
     val dockSlots: List<DockSlot> = emptyList(),
     val iconStyleMode: IconStyleMode = IconStyleMode.LIGHT,
     val iconTintColor: Color = Color(0xFF38BDF8),
+    val iconScale: Float = 1.0f,
     val glassMaterialMode: GlassMaterialMode = GlassMaterialMode.CLEAR,
     val wallpaperConfig: AtmoWallpaperConfig = AtmoWallpaperConfig(),
     val widgetConfig: TodayWidgetConfig = TodayWidgetConfig(),

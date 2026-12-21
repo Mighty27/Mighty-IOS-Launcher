@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.LauncherApps
+import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -18,20 +19,27 @@ import android.hardware.display.DisplayManager
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
 import android.os.Process
 import android.provider.ContactsContract
 import android.provider.MediaStore
 import android.provider.Settings
+import android.util.DisplayMetrics
 import android.view.Display
+import android.view.WindowManager
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.createBitmap
 import com.example.model.AppCategory
 import com.example.model.AppEntry
+import com.example.model.AppInstallState
 import com.example.model.DeviceTelemetry
 import com.example.model.DockRole
 import com.example.model.DockSlot
+import com.example.model.PendingAppInstall
 import com.example.model.SpotlightContact
 import com.example.model.SpotlightFile
 import com.example.model.SpotlightFileType
@@ -40,12 +48,105 @@ import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToInt
 
+interface PackageInstallSessionListener {
+    fun onSessionCreatedOrUpdated(install: PendingAppInstall)
+    fun onSessionProgressChanged(sessionId: Int, progress: Float)
+    fun onSessionFinished(sessionId: Int, success: Boolean)
+}
+
 class SystemBridgeRepository(private val context: Context) {
 
     private val packageManager: PackageManager = context.packageManager
+    private val packageInstaller: PackageInstaller = packageManager.packageInstaller
     private val launcherApps: LauncherApps? =
         context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
     private val iconCache = ConcurrentHashMap<String, ImageBitmap>()
+    private var activeSessionCallback: PackageInstaller.SessionCallback? = null
+
+    fun startPackageInstallListener(listener: PackageInstallSessionListener) {
+        if (activeSessionCallback != null) return
+
+        // Inspect existing active installer sessions first
+        runCatching {
+            packageInstaller.allSessions
+                .filter { it.appPackageName != context.packageName && it.isActive }
+                .forEach { info ->
+                    listener.onSessionCreatedOrUpdated(buildPendingInstall(info))
+                }
+        }
+
+        val callback = object : PackageInstaller.SessionCallback() {
+            override fun onCreated(sessionId: Int) {
+                val info = runCatching { packageInstaller.getSessionInfo(sessionId) }.getOrNull()
+                if (info?.appPackageName == context.packageName) return
+                val pending = if (info != null) {
+                    buildPendingInstall(info)
+                } else {
+                    PendingAppInstall(
+                        sessionId = sessionId,
+                        packageName = "session.$sessionId",
+                        appLabel = "Aplikasi Baru",
+                        progress = 0f,
+                        state = AppInstallState.WAITING
+                    )
+                }
+                listener.onSessionCreatedOrUpdated(pending)
+            }
+
+            override fun onBadgingChanged(sessionId: Int) {
+                val info = runCatching { packageInstaller.getSessionInfo(sessionId) }.getOrNull() ?: return
+                if (info.appPackageName == context.packageName) return
+                listener.onSessionCreatedOrUpdated(buildPendingInstall(info))
+            }
+
+            override fun onActiveChanged(sessionId: Int, active: Boolean) {
+                val info = runCatching { packageInstaller.getSessionInfo(sessionId) }.getOrNull() ?: return
+                if (info.appPackageName == context.packageName) return
+                if (active) {
+                    listener.onSessionCreatedOrUpdated(buildPendingInstall(info))
+                }
+            }
+
+            override fun onProgressChanged(sessionId: Int, progress: Float) {
+                listener.onSessionProgressChanged(sessionId, progress.coerceIn(0f, 1f))
+            }
+
+            override fun onFinished(sessionId: Int, success: Boolean) {
+                listener.onSessionFinished(sessionId, success)
+            }
+        }
+        activeSessionCallback = callback
+        runCatching {
+            packageInstaller.registerSessionCallback(callback, Handler(Looper.getMainLooper()))
+        }
+    }
+
+    fun stopPackageInstallListener() {
+        val cb = activeSessionCallback ?: return
+        activeSessionCallback = null
+        runCatching {
+            packageInstaller.unregisterSessionCallback(cb)
+        }
+    }
+
+    private fun buildPendingInstall(info: PackageInstaller.SessionInfo): PendingAppInstall {
+        val pkg = info.appPackageName?.takeIf { it.isNotBlank() } ?: "session.${info.sessionId}"
+        val label = info.appLabel?.toString()?.takeIf { it.isNotBlank() }
+            ?: pkg.substringAfterLast('.').replaceFirstChar { it.uppercase() }
+        val progress = info.progress.coerceIn(0f, 1f)
+        val state = when {
+            progress >= 0.90f -> AppInstallState.INSTALLING
+            progress > 0.01f -> AppInstallState.DOWNLOADING
+            else -> AppInstallState.WAITING
+        }
+        return PendingAppInstall(
+            sessionId = info.sessionId,
+            packageName = pkg,
+            appLabel = label,
+            progress = progress,
+            state = state
+        )
+    }
 
     suspend fun loadInstalledApps(): List<AppEntry> = withContext(Dispatchers.IO) {
         val selfPkg = context.packageName
@@ -254,12 +355,35 @@ class SystemBridgeRepository(private val context: Context) {
         val display = dm?.getDisplay(Display.DEFAULT_DISPLAY)
         val refreshHz = display?.mode?.refreshRate?.roundToInt()?.takeIf { it > 0 } ?: 144
 
-        val modelLabel = Build.MODEL?.takeIf { it.isNotBlank() && !it.contains("sdk", ignoreCase = true) }
-            ?: "Infinix GT 50 Pro"
+        val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+        val (screenW, screenH) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && wm != null) {
+            val bounds = wm.currentWindowMetrics.bounds
+            bounds.width().coerceAtLeast(1) to bounds.height().coerceAtLeast(1)
+        } else {
+            val metrics = DisplayMetrics()
+            @Suppress("DEPRECATION")
+            display?.getRealMetrics(metrics)
+            (metrics.widthPixels.takeIf { it > 0 } ?: 1208) to
+                (metrics.heightPixels.takeIf { it > 0 } ?: 2644)
+        }
+
+        val rawModel = Build.MODEL?.takeIf { it.isNotBlank() && !it.contains("sdk", ignoreCase = true) }
+        val manufacturer = Build.MANUFACTURER?.takeIf { it.isNotBlank() && !it.equals("unknown", ignoreCase = true) }
+        val modelLabel = when {
+            rawModel != null && manufacturer != null && !rawModel.startsWith(manufacturer, ignoreCase = true) ->
+                "${manufacturer.replaceFirstChar { it.uppercase() }} $rawModel"
+            rawModel != null -> rawModel
+            else -> "Infinix GT 50 Pro"
+        }
+
+        val androidVer = "Android ${Build.VERSION.RELEASE ?: "16"} (API ${Build.VERSION.SDK_INT})"
 
         return DeviceTelemetry(
             deviceName = modelLabel,
-            chipName = "Dimensity 8400 Ultimate",
+            chipName = Build.HARDWARE?.takeIf { it.isNotBlank() && it != "ranchu" } ?: "Dimensity 8400 Ultimate",
+            androidVersionLabel = androidVer,
+            screenWidthPx = screenW,
+            screenHeightPx = screenH,
             batteryCapacityMah = 6500,
             batteryPercent = pct,
             isCharging = charging,
@@ -429,6 +553,11 @@ class SystemBridgeRepository(private val context: Context) {
         val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
         val ri = packageManager.resolveActivity(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)
         return ri?.activityInfo?.packageName == context.packageName
+    }
+
+    fun isBatteryOptimizationIgnored(): Boolean {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
+        return runCatching { pm.isIgnoringBatteryOptimizations(context.packageName) }.getOrDefault(false)
     }
 
     fun openDefaultHomeSettings() {

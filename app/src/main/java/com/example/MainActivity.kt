@@ -7,6 +7,7 @@ import android.content.IntentFilter
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
@@ -50,7 +51,7 @@ import com.example.ui.screens.AppLibraryPage
 import com.example.ui.screens.EditModeTopBar
 import com.example.ui.screens.GlassFolderModal
 import com.example.ui.screens.Home1Page
-import com.example.ui.screens.Home2Page
+import com.example.ui.screens.HomeExtraGridPage
 import com.example.ui.screens.LauncherSettingsSheet
 import com.example.ui.screens.LiquidGlassDock
 import com.example.ui.screens.SpotlightSearchOverlay
@@ -83,6 +84,9 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if (intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_HOME)) {
+            if (viewModel.uiState.value.isLockScreenPreview) {
+                viewModel.unlockFromPreview()
+            }
             viewModel.exitEditMode()
             viewModel.closeFolder()
             viewModel.closeAppLibraryCategory()
@@ -103,8 +107,11 @@ private fun GlassLauncherRoot(
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
 
+    val homePages = state.homePages.ifEmpty { listOf(emptyList()) }
+    val totalPages = 1 + homePages.size + 1
+
     // Default startup directly at Home 1 (index 1), NOT Today View (index 0)
-    val pagerState = rememberPagerState(initialPage = 1, pageCount = { 4 })
+    val pagerState = rememberPagerState(initialPage = 1, pageCount = { totalPages })
     val pagerFling = PagerDefaults.flingBehavior(
         state = pagerState,
         snapAnimationSpec = spring(
@@ -112,6 +119,27 @@ private fun GlassLauncherRoot(
             stiffness = Spring.StiffnessMediumLow
         )
     )
+
+    // Keep currentPage valid when dynamic Home pages are added/removed
+    LaunchedEffect(totalPages) {
+        if (pagerState.currentPage >= totalPages) {
+            pagerState.scrollToPage((totalPages - 1).coerceAtLeast(1))
+        }
+    }
+
+    // Navigate smoothly when triggered (e.g. Simulasi Install App target page)
+    LaunchedEffect(viewModel) {
+        viewModel.navigateToPageEvents.collect { targetPage ->
+            val safeTarget = targetPage.coerceIn(0, (totalPages - 1).coerceAtLeast(1))
+            pagerState.animateScrollToPage(
+                page = safeTarget,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            )
+        }
+    }
 
     // Return to Home 1 when hardware/gesture Home action triggers onNewIntent
     LaunchedEffect(homeIntentEvents) {
@@ -128,12 +156,17 @@ private fun GlassLauncherRoot(
         }
     }
 
-    // Refresh telemetry & trigger unlock transition on ON_RESUME + ACTION_USER_PRESENT
+    // Refresh telemetry, gate background playlist ticker, & trigger unlock transition
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                viewModel.onScreenUnlockedOrResumed()
-                viewModel.refreshInstalledAppsAndTelemetry()
+            when (event) {
+                Lifecycle.Event.ON_START -> viewModel.setAppForegroundActive(true)
+                Lifecycle.Event.ON_STOP -> viewModel.setAppForegroundActive(false)
+                Lifecycle.Event.ON_RESUME -> {
+                    viewModel.onScreenUnlockedOrResumed()
+                    viewModel.refreshInstalledAppsAndTelemetry()
+                }
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -159,6 +192,24 @@ private fun GlassLauncherRoot(
     }
 
     val transitionDuration = state.wallpaperConfig.transitionDurationMs.coerceIn(150, 1000)
+
+    val hasBlockingOverlay = state.isSettingsOpen ||
+        state.openFolder != null ||
+        state.openAppLibraryCategory != null ||
+        state.isSpotlightOpen ||
+        state.isEditMode ||
+        state.isLockScreenPreview
+
+    BackHandler(enabled = hasBlockingOverlay) {
+        when {
+            state.isSettingsOpen -> viewModel.closeSettings()
+            state.openFolder != null -> viewModel.closeFolder()
+            state.openAppLibraryCategory != null -> viewModel.closeAppLibraryCategory()
+            state.isSpotlightOpen -> viewModel.closeSpotlight()
+            state.isEditMode -> viewModel.exitEditMode()
+            state.isLockScreenPreview -> viewModel.unlockFromPreview()
+        }
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         // 1. Offline Atmo Wallpaper Engine Layer (with 3 Apply Modes + 1.12f->1.0f Unlock Zoom + Flash)
@@ -205,42 +256,49 @@ private fun GlassLauncherRoot(
                         weeklyScreenTimeHours = state.weeklyScreenTimeHours,
                         onToggleReminder = viewModel::toggleReminder,
                         onAddReminder = viewModel::addReminder,
+                        onDeleteReminder = viewModel::deleteReminder,
                         onOpenWidgetLab = viewModel::openSettings
                     )
                     1 -> Home1Page(
-                        apps = state.home1Apps,
+                        items = homePages[0],
                         allInstalledApps = state.installedApps,
-                        folders = state.folders,
                         telemetry = state.telemetry,
+                        weeklyScreenTimeHours = state.weeklyScreenTimeHours,
                         glassMode = state.glassMaterialMode,
                         iconStyleMode = state.iconStyleMode,
                         iconTintColor = state.iconTintColor,
+                        iconScale = state.iconScale,
                         isEditMode = state.isEditMode,
                         unlockRevealTrigger = state.unlockRevealTrigger,
                         getAppIcon = viewModel::getAppIcon,
                         onAppClick = viewModel::launchApp,
                         onFolderClick = viewModel::openFolder,
+                        onRemoveAppFromHome = viewModel::hideAppFromHome,
+                        onRemoveFolder = { folder -> viewModel.dissolveFolder(folder.id) },
                         onLongPressIcon = viewModel::enterEditMode,
                         onTapEmptySpace = viewModel::exitEditMode,
                         onLongPressEmptySpace = viewModel::openSettings,
                         onPullDownSpotlight = viewModel::openSpotlight
                     )
-                    2 -> Home2Page(
-                        apps = state.home2Apps,
+                    in 2..homePages.size -> HomeExtraGridPage(
+                        pageNumber = page,
+                        items = homePages[page - 1],
                         allInstalledApps = state.installedApps,
-                        telemetry = state.telemetry,
                         glassMode = state.glassMaterialMode,
                         iconStyleMode = state.iconStyleMode,
                         iconTintColor = state.iconTintColor,
+                        iconScale = state.iconScale,
                         isEditMode = state.isEditMode,
                         unlockRevealTrigger = state.unlockRevealTrigger,
                         getAppIcon = viewModel::getAppIcon,
                         onAppClick = viewModel::launchApp,
+                        onFolderClick = viewModel::openFolder,
+                        onRemoveAppFromHome = viewModel::hideAppFromHome,
+                        onRemoveFolder = { folder -> viewModel.dissolveFolder(folder.id) },
                         onLongPressIcon = viewModel::enterEditMode,
                         onTapEmptySpace = viewModel::exitEditMode,
                         onLongPressEmptySpace = viewModel::openSettings,
-                        onPullDownSpotlight = viewModel::openSpotlight,
-                        onOpenSettings = viewModel::openSettings
+                        onPullDownSpotlight = viewModel::openSpotlight
                     )
                     else -> AppLibraryPage(
                         installedApps = state.installedApps,
@@ -256,8 +314,10 @@ private fun GlassLauncherRoot(
             }
         }
 
-        // 3. Bottom Dock Footer (Visible ONLY on Home 1 [1] and Home 2 [2], ~200ms slide+fade)
-        val isDockVisible = (pagerState.currentPage == 1 || pagerState.currentPage == 2) &&
+        // 3. Bottom Dock Footer (Visible ONLY on Home pages 1..N with no modals open, without "Cari" pill)
+        val isDockVisible = pagerState.currentPage in 1..homePages.size &&
+            state.openFolder == null &&
+            state.openAppLibraryCategory == null &&
             !state.isSpotlightOpen &&
             !state.isSettingsOpen &&
             !state.isLockScreenPreview
@@ -272,19 +332,19 @@ private fun GlassLauncherRoot(
                 dockSlots = state.dockSlots,
                 installedApps = state.installedApps,
                 currentPage = pagerState.currentPage,
-                pageCount = 4,
+                pageCount = totalPages,
                 glassMode = state.glassMaterialMode,
                 iconStyleMode = state.iconStyleMode,
                 iconTintColor = state.iconTintColor,
+                iconScale = state.iconScale,
                 getAppIcon = viewModel::getAppIcon,
                 onDockSlotClick = { slot ->
                     if (state.isEditMode) viewModel.exitEditMode() else viewModel.launchDockSlot(slot)
                 },
-                onSearchPillClick = viewModel::openSpotlight,
                 onPageDotClick = { target ->
                     scope.launch {
                         pagerState.animateScrollToPage(
-                            page = target,
+                            page = target.coerceIn(0, totalPages - 1),
                             animationSpec = spring(
                                 dampingRatio = Spring.DampingRatioNoBouncy,
                                 stiffness = Spring.StiffnessMediumLow
@@ -393,12 +453,16 @@ private fun GlassLauncherRoot(
             LauncherSettingsSheet(
                 iconStyleMode = state.iconStyleMode,
                 iconTintColor = state.iconTintColor,
+                iconScale = state.iconScale,
                 glassMaterialMode = state.glassMaterialMode,
                 wallpaperConfig = state.wallpaperConfig,
                 widgetConfig = state.widgetConfig,
                 xosChecklist = state.xosChecklist,
+                telemetry = state.telemetry,
+                hiddenHomeAppsCount = state.hiddenHomePackages.size,
                 onSetIconStyleMode = viewModel::setIconStyleMode,
                 onSetIconTintColor = viewModel::setIconTintColor,
+                onSetIconScale = viewModel::setIconScale,
                 onSetGlassMaterialMode = viewModel::setGlassMaterialMode,
                 onUpdateWidgetConfig = viewModel::updateWidgetConfig,
                 onUpdateWallpaperConfig = viewModel::updateWallpaperConfig,
@@ -407,9 +471,11 @@ private fun GlassLauncherRoot(
                 onSetLockClockStyle = viewModel::setLockClockStyle,
                 onPickLocalPhoto = viewModel::addLocalWallpaperUri,
                 onTogglePlaylistSource = viewModel::togglePlaylistSource,
+                onRestoreHiddenHomeApps = viewModel::restoreHiddenHomeApps,
+                onSimulateAppInstall = viewModel::simulateAppInstall,
                 onEnterEditMode = {
                     viewModel.closeSettings()
-                    if (pagerState.currentPage != 1 && pagerState.currentPage != 2) {
+                    if (pagerState.currentPage !in 1..homePages.size) {
                         scope.launch {
                             pagerState.animateScrollToPage(1)
                             viewModel.enterEditMode()

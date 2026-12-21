@@ -33,11 +33,13 @@ private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(na
 data class PersistedLauncherSettings(
     val iconStyleMode: IconStyleMode = IconStyleMode.LIGHT,
     val iconTintColor: Color = Color(0xFF38BDF8),
+    val iconScale: Float = 1.0f,
     val glassMaterialMode: GlassMaterialMode = GlassMaterialMode.CLEAR,
     val wallpaperConfig: AtmoWallpaperConfig = AtmoWallpaperConfig(),
     val widgetConfig: TodayWidgetConfig = TodayWidgetConfig(),
     val reminders: List<ReminderItem> = defaultReminders(),
     val customFolders: List<AppFolder>? = null,
+    val hiddenHomePackages: Set<String> = emptySet(),
     val autoStartConfirmed: Boolean = false,
     val batteryUnrestrictedConfirmed: Boolean = false,
     val refreshRate144Confirmed: Boolean = false
@@ -54,6 +56,7 @@ class LauncherPreferencesRepository(private val context: Context) {
     private object Keys {
         val ICON_STYLE = stringPreferencesKey("icon_style_mode")
         val ICON_TINT_ARGB = intPreferencesKey("icon_tint_argb")
+        val ICON_SCALE = floatPreferencesKey("icon_scale")
         val GLASS_MATERIAL = stringPreferencesKey("glass_material_mode")
 
         val WP_ACTIVE_ID = stringPreferencesKey("wp_active_id")
@@ -77,6 +80,7 @@ class LauncherPreferencesRepository(private val context: Context) {
 
         val REMINDERS_JSON = stringPreferencesKey("reminders_json")
         val FOLDERS_JSON = stringPreferencesKey("folders_json")
+        val HIDDEN_HOME_JSON = stringPreferencesKey("hidden_home_packages_json")
 
         val XOS_AUTO_START = booleanPreferencesKey("xos_auto_start")
         val XOS_BATTERY = booleanPreferencesKey("xos_battery_unrestricted")
@@ -143,15 +147,20 @@ class LauncherPreferencesRepository(private val context: Context) {
 
         val reminders = prefs[Keys.REMINDERS_JSON]?.let(::decodeReminders) ?: defaultReminders()
         val folders = prefs[Keys.FOLDERS_JSON]?.let(::decodeFolders)
+        val hiddenPackages = prefs[Keys.HIDDEN_HOME_JSON]?.let(::decodeStringSet) ?: emptySet()
+
+        val iconScale = (prefs[Keys.ICON_SCALE] ?: 1.0f).coerceIn(0.80f, 1.20f)
 
         PersistedLauncherSettings(
             iconStyleMode = iconStyle,
             iconTintColor = Color(tintArgb),
+            iconScale = iconScale,
             glassMaterialMode = glassMaterial,
             wallpaperConfig = wallpaperConfig,
             widgetConfig = widgetConfig,
             reminders = reminders,
             customFolders = folders,
+            hiddenHomePackages = hiddenPackages,
             autoStartConfirmed = prefs[Keys.XOS_AUTO_START] ?: false,
             batteryUnrestrictedConfirmed = prefs[Keys.XOS_BATTERY] ?: false,
             refreshRate144Confirmed = prefs[Keys.XOS_REFRESH_144] ?: false
@@ -164,6 +173,10 @@ class LauncherPreferencesRepository(private val context: Context) {
 
     suspend fun setIconTintColor(color: Color) {
         context.dataStore.edit { it[Keys.ICON_TINT_ARGB] = color.toArgb() }
+    }
+
+    suspend fun setIconScale(scale: Float) {
+        context.dataStore.edit { it[Keys.ICON_SCALE] = scale.coerceIn(0.80f, 1.20f) }
     }
 
     suspend fun setGlassMaterialMode(mode: GlassMaterialMode) {
@@ -208,6 +221,12 @@ class LauncherPreferencesRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.FOLDERS_JSON] = encodeFolders(folders) }
     }
 
+    suspend fun saveHiddenHomePackages(packages: Set<String>) {
+        context.dataStore.edit {
+            it[Keys.HIDDEN_HOME_JSON] = JSONArray(packages.toList()).toString()
+        }
+    }
+
     suspend fun updateXosChecklist(checklist: XosSetupChecklist) {
         context.dataStore.edit { prefs ->
             prefs[Keys.XOS_AUTO_START] = checklist.autoStartConfirmed
@@ -215,6 +234,13 @@ class LauncherPreferencesRepository(private val context: Context) {
             prefs[Keys.XOS_REFRESH_144] = checklist.refreshRate144Confirmed
         }
     }
+
+    private fun decodeStringSet(json: String): Set<String> = runCatching {
+        val arr = JSONArray(json)
+        buildSet {
+            for (i in 0 until arr.length()) add(arr.getString(i))
+        }
+    }.getOrElse { emptySet() }
 
     private fun encodeReminders(items: List<ReminderItem>): String {
         val arr = JSONArray()

@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -23,10 +22,7 @@ import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.Phone
 import androidx.compose.material.icons.rounded.Public
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -36,9 +32,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.example.R
 import com.example.engine.AppIconSquircleShape
 import com.example.engine.LiquidGlassContainer
 import com.example.engine.SquircleAppIcon
@@ -59,14 +54,16 @@ fun LiquidGlassDock(
     glassMode: GlassMaterialMode,
     iconStyleMode: IconStyleMode,
     iconTintColor: Color,
+    iconScale: Float = 1.0f,
     getAppIcon: (String, String) -> ImageBitmap?,
     onDockSlotClick: (DockSlot) -> Unit,
-    onSearchPillClick: () -> Unit,
     onPageDotClick: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    // Strictly stacked vertically per spec:
-    // 1. Top: "Cari" pill -> 2. Middle (10.dp): 4 page dots -> 3. Bottom (10.dp): Liquid Glass Dock
+    val dockIconSize = (60.dp * iconScale.coerceIn(0.80f, 1.20f)).coerceIn(48.dp, 68.dp)
+
+    // Minimalist bottom footer without "Cari" pill:
+    // 1. Dynamic page indicator dots -> 2. Spacer(12.dp) -> 3. Liquid Glass Dock
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -74,47 +71,18 @@ fun LiquidGlassDock(
             .padding(horizontal = 16.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // 1. Top: Liquid Glass pill button "Cari"
+        // 1. Dynamic Page Indicator Dots
         Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .height(34.dp)
-                .clip(CircleShape)
-                .background(
-                    if (glassMode == GlassMaterialMode.CLEAR) Color(0x3AFFFFFF) else Color(0x7010182B)
-                )
-                .border(1.dp, Color(0x52FFFFFF), CircleShape)
-                .clickable(onClick = onSearchPillClick)
-                .padding(horizontal = 16.dp)
-                .testTag("spotlight_pill_button")
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Search,
-                contentDescription = stringResource(R.string.search_pill_label),
-                tint = Color.White,
-                modifier = Modifier.size(15.dp)
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = stringResource(R.string.search_pill_label),
-                style = MaterialTheme.typography.labelMedium,
-                color = Color.White
-            )
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        // 2. Middle: 4 page indicator dots (active 16.dp white, inactive 6.dp white/40)
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (pageCount > 7) 6.dp else 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .clip(CircleShape)
                 .background(Color(0x2E0B1222))
                 .border(0.8.dp, Color(0x33FFFFFF), CircleShape)
                 .padding(horizontal = 12.dp, vertical = 6.dp)
+                .testTag("dock_page_dots")
         ) {
-            repeat(pageCount) { index ->
+            repeat(pageCount.coerceAtLeast(1)) { index ->
                 val isSelected = currentPage == index
                 Box(
                     modifier = Modifier
@@ -134,9 +102,9 @@ fun LiquidGlassDock(
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(12.dp))
 
-        // 3. Bottom: Liquid Glass Dock with 4 rounded-square icons
+        // 2. Liquid Glass Dock with 4 rounded-square icons
         LiquidGlassContainer(
             glassMode = glassMode,
             shape = RoundedCornerShape(28.dp),
@@ -159,7 +127,7 @@ fun LiquidGlassDock(
 
                     Box(
                         modifier = Modifier
-                            .size(60.dp)
+                            .size(dockIconSize)
                             .clip(AppIconSquircleShape)
                             .clickable { onDockSlotClick(slot) }
                             .testTag("dock_slot_${slot.role.name.lowercase()}"),
@@ -172,13 +140,14 @@ fun LiquidGlassDock(
                                 iconStyleMode = iconStyleMode,
                                 tintColor = iconTintColor,
                                 glassMaterialMode = glassMode,
-                                size = 60.dp
+                                size = dockIconSize
                             )
                         } else {
                             DockFallbackSquircle(
                                 role = slot.role,
                                 iconStyleMode = iconStyleMode,
-                                tintColor = iconTintColor
+                                tintColor = iconTintColor,
+                                size = dockIconSize
                             )
                         }
                     }
@@ -192,7 +161,8 @@ fun LiquidGlassDock(
 private fun DockFallbackSquircle(
     role: DockRole,
     iconStyleMode: IconStyleMode,
-    tintColor: Color
+    tintColor: Color,
+    size: Dp
 ) {
     val (icon, baseColor) = when (role) {
         DockRole.PHONE -> Icons.Rounded.Phone to MintCharge
@@ -211,7 +181,7 @@ private fun DockFallbackSquircle(
 
     Box(
         modifier = Modifier
-            .size(60.dp)
+            .size(size)
             .clip(AppIconSquircleShape)
             .background(bgBrush)
             .border(1.dp, Color(0x55FFFFFF), AppIconSquircleShape),
@@ -221,7 +191,7 @@ private fun DockFallbackSquircle(
             imageVector = icon,
             contentDescription = role.fallbackLabel,
             tint = if (iconStyleMode == IconStyleMode.LIGHT) baseColor else effectiveTint,
-            modifier = Modifier.size(30.dp)
+            modifier = Modifier.size(size * 0.50f)
         )
     }
 }

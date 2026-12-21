@@ -1,10 +1,18 @@
 package com.example.ui.screens
 
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -13,9 +21,12 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -30,49 +41,74 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.Animation
+import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.CheckCircleOutline
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.PhotoSizeSelectLarge
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.UnfoldMore
+import androidx.compose.material.icons.rounded.Wallpaper
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
-import com.example.R
-import com.example.engine.AtmoLockClockPreview
+import com.example.engine.AtmoStyledClockText
+import com.example.engine.AtmoWallpaperBackground
 import com.example.engine.AuroraMeshWallpaperCanvas
 import com.example.engine.LiquidGlassContainer
 import com.example.model.AtmoEffect
 import com.example.model.AtmoWallpaperConfig
 import com.example.model.BuiltInWallpapers
+import com.example.model.DeviceTelemetry
 import com.example.model.GlassMaterialMode
 import com.example.model.IconStyleMode
 import com.example.model.LockClockStyle
@@ -80,28 +116,39 @@ import com.example.model.TodayWidgetConfig
 import com.example.model.WallpaperBehaviorMode
 import com.example.model.WallpaperSource
 import com.example.model.XosSetupChecklist
+import com.example.ui.theme.AmberSun
+import com.example.ui.theme.CobaltGlow
+import com.example.ui.theme.CoralAlert
 import com.example.ui.theme.CyanRefraction
 import com.example.ui.theme.IconTintPresets
 import com.example.ui.theme.MintCharge
 import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.TextSecondaryLight
 import com.example.ui.theme.TextTertiaryLight
+import com.example.ui.theme.VioletPrism
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.roundToInt
 
+private val IosGroupShape = RoundedCornerShape(22.dp)
+private val IosDividerColor = Color(0x18FFFFFF)
+
 @Composable
 fun LauncherSettingsSheet(
     iconStyleMode: IconStyleMode,
     iconTintColor: Color,
+    iconScale: Float,
     glassMaterialMode: GlassMaterialMode,
     wallpaperConfig: AtmoWallpaperConfig,
     widgetConfig: TodayWidgetConfig,
     xosChecklist: XosSetupChecklist,
+    telemetry: DeviceTelemetry,
+    hiddenHomeAppsCount: Int,
     onSetIconStyleMode: (IconStyleMode) -> Unit,
     onSetIconTintColor: (Color) -> Unit,
+    onSetIconScale: (Float) -> Unit,
     onSetGlassMaterialMode: (GlassMaterialMode) -> Unit,
     onUpdateWidgetConfig: (TodayWidgetConfig) -> Unit,
     onUpdateWallpaperConfig: (AtmoWallpaperConfig) -> Unit,
@@ -110,6 +157,8 @@ fun LauncherSettingsSheet(
     onSetLockClockStyle: (LockClockStyle) -> Unit,
     onPickLocalPhoto: (Uri) -> Unit,
     onTogglePlaylistSource: (WallpaperSource) -> Unit,
+    onRestoreHiddenHomeApps: () -> Unit,
+    onSimulateAppInstall: () -> Unit,
     onEnterEditMode: () -> Unit,
     onOpenSpotlight: () -> Unit,
     onJumpToTodayView: () -> Unit,
@@ -123,7 +172,6 @@ fun LauncherSettingsSheet(
 ) {
     BackHandler(onBack = onDismiss)
 
-    var selectedTab by remember { mutableIntStateOf(0) }
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
@@ -134,89 +182,280 @@ fun LauncherSettingsSheet(
         modifier = Modifier
             .fillMaxSize()
             .zIndex(60f)
-            .background(Color(0xE6050914))
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xEB070C1A),
+                        Color(0xF2040813),
+                        Color(0xF502050D)
+                    )
+                )
+            )
             .windowInsetsPadding(WindowInsets.statusBars)
             .navigationBarsPadding()
             .testTag("launcher_settings_sheet")
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 16.dp, vertical = 10.dp)
-        ) {
-            // Top bar matching GT 50 Pro Launcher Lab header
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Minimalist iOS Sheet Header (Drag Handle + Title + Done Pill)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.settings_title),
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White
-                    )
-                    Text(
-                        text = "Home Launcher Ringan • iOS 26 Liquid Glass",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextSecondaryLight
-                    )
-                }
                 Box(
                     modifier = Modifier
+                        .width(38.dp)
+                        .height(4.dp)
                         .clip(CircleShape)
-                        .background(CyanRefraction.copy(alpha = 0.16f))
-                        .border(1.dp, CyanRefraction.copy(alpha = 0.36f), CircleShape)
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                        .background(Color(0x48FFFFFF))
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "1208×2644",
-                        style = MaterialTheme.typography.labelSmall,
+                        text = "Pengaturan",
+                        style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
-                        color = CyanRefraction
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .defaultMinSize(minWidth = 76.dp, minHeight = 36.dp)
+                            .clip(CircleShape)
+                            .background(CyanRefraction.copy(alpha = 0.20f))
+                            .border(1.dp, CyanRefraction.copy(alpha = 0.44f), CircleShape)
+                            .clickable(onClick = onDismiss)
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                            .testTag("settings_close_btn"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Selesai",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFFE0F2FE),
+                            maxLines = 1
+                        )
+                    }
                 }
-                Spacer(modifier = Modifier.width(6.dp))
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.testTag("settings_close_btn")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "Tutup Pengaturan",
-                        tint = Color.White
+            }
+
+            // Single Clean Scrollable iOS Settings Column with 3 Main Grouped Cards
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp)
+            ) {
+                Spacer(modifier = Modifier.height(2.dp))
+
+                // GRUP 1: TAMPILAN & IKON
+                AppearanceAndIconsGroup(
+                    iconStyleMode = iconStyleMode,
+                    iconTintColor = iconTintColor,
+                    iconScale = iconScale,
+                    glassMaterialMode = glassMaterialMode,
+                    onSetIconStyleMode = onSetIconStyleMode,
+                    onSetIconTintColor = onSetIconTintColor,
+                    onSetIconScale = onSetIconScale,
+                    onSetGlassMaterialMode = onSetGlassMaterialMode
+                )
+
+                // GRUP 2: WALLPAPER & ATMO ENGINE
+                WallpaperAndAtmoGroup(
+                    config = wallpaperConfig,
+                    telemetry = telemetry,
+                    onUpdateConfig = onUpdateWallpaperConfig,
+                    onSetEffect = onSetAtmoEffect,
+                    onSetBehaviorMode = onSetBehaviorMode,
+                    onSetLockClockStyle = onSetLockClockStyle,
+                    onPickPhotoClick = {
+                        photoPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    onTogglePlaylistSource = onTogglePlaylistSource,
+                    onStartLockPreview = onStartLockPreview
+                )
+
+                // GRUP 3: TODAY VIEW & SISTEM
+                TodayViewAndSystemGroup(
+                    widgetConfig = widgetConfig,
+                    xosChecklist = xosChecklist,
+                    telemetry = telemetry,
+                    hiddenHomeAppsCount = hiddenHomeAppsCount,
+                    onUpdateWidgetConfig = onUpdateWidgetConfig,
+                    onRestoreHiddenHomeApps = onRestoreHiddenHomeApps,
+                    onSimulateAppInstall = onSimulateAppInstall,
+                    onOpenDefaultHome = onOpenDefaultHome,
+                    onOpenAutoStart = onOpenAutoStart,
+                    onOpenBatterySettings = onOpenBatterySettings,
+                    onOpenRefreshRateSettings = onOpenRefreshRateSettings,
+                    onToggleXosFlag = onToggleXosFlag
+                )
+
+                // Subtle Dynamic Device Footer
+                Text(
+                    text = "${telemetry.deviceName} • ${telemetry.androidVersionLabel} • ${telemetry.screenWidthPx}×${telemetry.screenHeightPx} • ${telemetry.refreshRateHz}Hz",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextTertiaryLight,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+
+                Spacer(modifier = Modifier.height(20.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun IosGroupSection(
+    title: String,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = title.uppercase(),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.8.sp,
+            color = TextTertiaryLight,
+            modifier = Modifier.padding(horizontal = 12.dp)
+        )
+        LiquidGlassContainer(
+            glassMode = GlassMaterialMode.TINTED,
+            shape = IosGroupShape,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                content = content
+            )
+        }
+    }
+}
+
+@Composable
+private fun IosIconBadge(
+    icon: ImageVector,
+    tint: Color
+) {
+    Box(
+        modifier = Modifier
+            .size(30.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(tint.copy(alpha = 0.22f))
+            .border(0.8.dp, tint.copy(alpha = 0.42f), RoundedCornerShape(8.dp)),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(17.dp)
+        )
+    }
+}
+
+@Composable
+private fun IosInsetDivider() {
+    HorizontalDivider(
+        color = IosDividerColor,
+        thickness = 0.8.dp,
+        modifier = Modifier.padding(start = 54.dp, end = 12.dp)
+    )
+}
+
+@Composable
+private fun IosFullDivider() {
+    HorizontalDivider(
+        color = IosDividerColor,
+        thickness = 0.8.dp,
+        modifier = Modifier.padding(horizontal = 12.dp)
+    )
+}
+
+@Composable
+private fun AppearanceAndIconsGroup(
+    iconStyleMode: IconStyleMode,
+    iconTintColor: Color,
+    iconScale: Float,
+    glassMaterialMode: GlassMaterialMode,
+    onSetIconStyleMode: (IconStyleMode) -> Unit,
+    onSetIconTintColor: (Color) -> Unit,
+    onSetIconScale: (Float) -> Unit,
+    onSetGlassMaterialMode: (GlassMaterialMode) -> Unit
+) {
+    IosGroupSection(title = "Tampilan & Ikon") {
+        // Row 1: Gaya Ikon segmented pill + animated tint swatches
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IosIconBadge(icon = Icons.Rounded.Apps, tint = CobaltGlow)
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Gaya Ikon",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = "Sesuaikan tampilan ikon Home & Dock",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondaryLight,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
 
-            // 4 Tabs matching prototype: Tampilan | Widget | Atmo | XOS 16
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 8.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0x99020617))
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0x66020617))
                     .padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                val tabs = listOf("Tampilan", "Widget", "Atmo", "XOS 16")
-                tabs.forEachIndexed { idx, label ->
-                    val selected = selectedTab == idx
+                IconStyleMode.entries.forEach { mode ->
+                    val selected = iconStyleMode == mode
                     Box(
                         modifier = Modifier
                             .weight(1f)
                             .height(40.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (selected) Color(0x28FFFFFF) else Color.Transparent)
-                            .clickable { selectedTab = idx }
-                            .testTag("settings_tab_$idx"),
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (selected) Color(0x36FFFFFF) else Color.Transparent)
+                            .border(
+                                width = if (selected) 0.8.dp else 0.dp,
+                                color = if (selected) Color(0x48FFFFFF) else Color.Transparent,
+                                shape = RoundedCornerShape(10.dp)
+                            )
+                            .clickable { onSetIconStyleMode(mode) },
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = label,
+                            text = mode.label,
                             style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             color = if (selected) Color.White else TextSecondaryLight,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -225,123 +464,24 @@ fun LauncherSettingsSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
-
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+            AnimatedVisibility(
+                visible = iconStyleMode == IconStyleMode.TINTED,
+                enter = fadeIn(tween(200)) + expandVertically(tween(220)),
+                exit = fadeOut(tween(160)) + shrinkVertically(tween(180))
             ) {
-                when (selectedTab) {
-                    0 -> StyleAndWallpaperTab(
-                        glassMaterialMode = glassMaterialMode,
-                        iconStyleMode = iconStyleMode,
-                        iconTintColor = iconTintColor,
-                        wallpaperConfig = wallpaperConfig,
-                        onSetGlassMaterialMode = onSetGlassMaterialMode,
-                        onSetIconStyleMode = onSetIconStyleMode,
-                        onSetIconTintColor = onSetIconTintColor,
-                        onSelectWallpaper = { src ->
-                            onUpdateWallpaperConfig(wallpaperConfig.copy(activeSource = src))
-                        },
-                        onEnterEditMode = onEnterEditMode,
-                        onOpenSpotlight = onOpenSpotlight,
-                        onStartLockPreview = onStartLockPreview
-                    )
-                    1 -> WidgetManagerTab(
-                        widgetConfig = widgetConfig,
-                        onUpdateWidgetConfig = onUpdateWidgetConfig,
-                        onJumpToTodayView = onJumpToTodayView
-                    )
-                    2 -> AtmoWallpaperTab(
-                        config = wallpaperConfig,
-                        onUpdateConfig = onUpdateWallpaperConfig,
-                        onSetEffect = onSetAtmoEffect,
-                        onSetBehaviorMode = onSetBehaviorMode,
-                        onSetLockClockStyle = onSetLockClockStyle,
-                        onPickPhotoClick = {
-                            photoPicker.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
-                        },
-                        onTogglePlaylistSource = onTogglePlaylistSource,
-                        onStartLockPreview = onStartLockPreview
-                    )
-                    else -> Xos16SetupTab(
-                        checklist = xosChecklist,
-                        onOpenDefaultHome = onOpenDefaultHome,
-                        onOpenAutoStart = onOpenAutoStart,
-                        onOpenBatterySettings = onOpenBatterySettings,
-                        onOpenRefreshRateSettings = onOpenRefreshRateSettings,
-                        onToggleFlag = onToggleXosFlag
-                    )
-                }
-                Spacer(modifier = Modifier.height(24.dp))
-            }
-        }
-    }
-}
-
-@Composable
-private fun StyleAndWallpaperTab(
-    glassMaterialMode: GlassMaterialMode,
-    iconStyleMode: IconStyleMode,
-    iconTintColor: Color,
-    wallpaperConfig: AtmoWallpaperConfig,
-    onSetGlassMaterialMode: (GlassMaterialMode) -> Unit,
-    onSetIconStyleMode: (IconStyleMode) -> Unit,
-    onSetIconTintColor: (Color) -> Unit,
-    onSelectWallpaper: (WallpaperSource) -> Unit,
-    onEnterEditMode: () -> Unit,
-    onOpenSpotlight: () -> Unit,
-    onStartLockPreview: () -> Unit
-) {
-    // 1. Icon Engine
-    LiquidGlassContainer(glassMode = GlassMaterialMode.TINTED, modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text("Gaya Ikon (Icon Engine)", style = MaterialTheme.typography.titleMedium, color = Color.White)
-            Spacer(modifier = Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                IconStyleMode.entries.forEach { mode ->
-                    val selected = iconStyleMode == mode
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(44.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (selected) CyanRefraction.copy(alpha = 0.25f) else Color(0x14FFFFFF))
-                            .border(
-                                1.dp,
-                                if (selected) CyanRefraction.copy(alpha = 0.55f) else Color(0x1CFFFFFF),
-                                RoundedCornerShape(12.dp)
-                            )
-                            .clickable { onSetIconStyleMode(mode) },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = mode.label,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (selected) Color(0xFFBAE6FD) else Color.White
-                        )
-                    }
-                }
-            }
-
-            if (iconStyleMode == IconStyleMode.TINTED) {
-                Spacer(modifier = Modifier.height(14.dp))
-                Text("Warna Tint:", style = MaterialTheme.typography.labelMedium, color = TextSecondaryLight)
-                Spacer(modifier = Modifier.height(8.dp))
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconTintPresets.forEach { preset ->
                         val active = preset == iconTintColor
                         Box(
                             modifier = Modifier
-                                .size(30.dp)
+                                .minimumInteractiveComponentSize()
+                                .size(28.dp)
                                 .clip(CircleShape)
                                 .background(preset)
                                 .border(
@@ -355,278 +495,172 @@ private fun StyleAndWallpaperTab(
                 }
             }
         }
-    }
 
-    // 2. Mode Liquid Glass (iOS 26.1)
-    LiquidGlassContainer(glassMode = GlassMaterialMode.TINTED, modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text("Mode Liquid Glass (iOS 26.1)", style = MaterialTheme.typography.titleMedium, color = Color.White)
-            Spacer(modifier = Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+        IosInsetDivider()
+
+        // Row 2: Custom Ukuran Ikon (real-time slider + presets + Reset 100%)
+        val scalePercent = (iconScale * 100f).roundToInt()
+        val approxDp = (60f * iconScale).roundToInt()
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IosIconBadge(icon = Icons.Rounded.PhotoSizeSelectLarge, tint = MintCharge)
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Ukuran Ikon",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = "$scalePercent% (${approxDp}dp)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CyanRefraction,
+                        maxLines = 1
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(CircleShape)
+                        .background(Color(0x1CFFFFFF))
+                        .border(0.8.dp, Color(0x36FFFFFF), CircleShape)
+                        .clickable { onSetIconScale(1.0f) }
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .testTag("icon_scale_reset_btn"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Reset",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        maxLines = 1
+                    )
+                }
+            }
+
+            Slider(
+                value = iconScale.coerceIn(0.80f, 1.20f),
+                onValueChange = onSetIconScale,
+                valueRange = 0.80f..1.20f,
+                colors = SliderDefaults.colors(
+                    thumbColor = CyanRefraction,
+                    activeTrackColor = CyanRefraction,
+                    inactiveTrackColor = Color(0x33FFFFFF)
+                )
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val presets = listOf(
+                    "Kecil" to 0.85f,
+                    "Normal" to 1.00f,
+                    "Besar" to 1.15f
+                )
+                presets.forEach { (label, presetScale) ->
+                    val active = kotlin.math.abs(iconScale - presetScale) < 0.03f
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (active) CyanRefraction.copy(alpha = 0.24f) else Color(0x14FFFFFF))
+                            .border(
+                                1.dp,
+                                if (active) CyanRefraction.copy(alpha = 0.55f) else Color(0x1EFFFFFF),
+                                RoundedCornerShape(10.dp)
+                            )
+                            .clickable { onSetIconScale(presetScale) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                            color = if (active) Color(0xFFE0F2FE) else Color.White,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+
+        IosInsetDivider()
+
+        // Row 3: Material Liquid Glass segmented toggle
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IosIconBadge(icon = Icons.Rounded.BlurOn, tint = CyanRefraction)
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Liquid Glass",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    maxLines = 1
+                )
+                Text(
+                    text = if (glassMaterialMode == GlassMaterialMode.CLEAR) "Transparan" else "Frosted",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondaryLight,
+                    maxLines = 1
+                )
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            Row(
+                modifier = Modifier
+                    .width(152.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0x66020617))
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
                 GlassMaterialMode.entries.forEach { mode ->
                     val selected = glassMaterialMode == mode
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(46.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (selected) CyanRefraction.copy(alpha = 0.25f) else Color(0x14FFFFFF))
-                            .border(
-                                1.dp,
-                                if (selected) CyanRefraction.copy(alpha = 0.55f) else Color(0x1CFFFFFF),
-                                RoundedCornerShape(12.dp)
-                            )
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(if (selected) CyanRefraction.copy(alpha = 0.28f) else Color.Transparent)
                             .clickable { onSetGlassMaterialMode(mode) },
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = if (mode == GlassMaterialMode.CLEAR) "Clear (Transparan)" else "Tinted (Frosted)",
+                            text = mode.label,
                             style = MaterialTheme.typography.labelMedium,
-                            color = if (selected) Color(0xFFBAE6FD) else Color.White
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) Color(0xFFE0F2FE) else TextSecondaryLight,
+                            maxLines = 1
                         )
                     }
                 }
             }
         }
     }
-
-    // 3. 4 Built-in Wallpaper Swatches matching prototype
-    LiquidGlassContainer(glassMode = GlassMaterialMode.TINTED, modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text("Wallpaper", style = MaterialTheme.typography.titleMedium, color = Color.White)
-            Spacer(modifier = Modifier.height(10.dp))
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                BuiltInWallpapers.all.forEach { src ->
-                    val selected = wallpaperConfig.activeSource.id == src.id
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(54.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .border(
-                                    width = if (selected) 2.dp else 1.dp,
-                                    color = if (selected) CyanRefraction else Color(0x28FFFFFF),
-                                    shape = RoundedCornerShape(12.dp)
-                                )
-                                .clickable { onSelectWallpaper(src) }
-                        ) {
-                            when (src) {
-                                is WallpaperSource.Preset -> Image(
-                                    painter = painterResource(src.drawableRes),
-                                    contentDescription = src.title,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                                is WallpaperSource.GradientPreset -> AuroraMeshWallpaperCanvas(
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                                is WallpaperSource.LocalUri -> Unit
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = src.title,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (selected) CyanRefraction else TextTertiaryLight,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    // 4. Quick Launcher Actions
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .height(46.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(Color(0x1EFFFFFF))
-                .clickable(onClick = onEnterEditMode),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = "Mode Edit (Jiggle)",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = Color.White
-            )
-        }
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .height(46.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(Color(0x1EFFFFFF))
-                .clickable(onClick = onOpenSpotlight),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = "Spotlight Search",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = Color.White
-            )
-        }
-    }
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(46.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(CyanRefraction.copy(alpha = 0.20f))
-            .border(1.dp, CyanRefraction.copy(alpha = 0.40f), RoundedCornerShape(12.dp))
-            .clickable(onClick = onStartLockPreview),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = "Uji Lock → Home",
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = Color(0xFFBAE6FD)
-        )
-    }
 }
 
 @Composable
-private fun WidgetManagerTab(
-    widgetConfig: TodayWidgetConfig,
-    onUpdateWidgetConfig: (TodayWidgetConfig) -> Unit,
-    onJumpToTodayView: () -> Unit
-) {
-    LiquidGlassContainer(glassMode = GlassMaterialMode.TINTED, modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Column {
-                Text(
-                    text = "Widget Eksklusif ala iPhone",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = Color.White
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = "Tidak tersedia di bawaan Infinix GT 50 Pro (XOS 16). Aktifkan untuk tampil di Today View (paling kiri).",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TextSecondaryLight
-                )
-            }
-
-            WidgetToggleRow(
-                title = "Cincin Baterai (4 Perangkat)",
-                subtitle = "HP, TWS, Watch, & MagCharge Cooler",
-                checked = widgetConfig.showBatteries,
-                onCheckedChange = { onUpdateWidgetConfig(widgetConfig.copy(showBatteries = it)) }
-            )
-            WidgetToggleRow(
-                title = "Pengingat Interaktif",
-                subtitle = "Centang tugas langsung dari Today View",
-                checked = widgetConfig.showReminders,
-                onCheckedChange = { onUpdateWidgetConfig(widgetConfig.copy(showReminders = it)) }
-            )
-            WidgetToggleRow(
-                title = "Durasi Layar (Bar Chart)",
-                subtitle = "Breakdown waktu Gaming, Sosial, Produktif",
-                checked = widgetConfig.showScreenTime,
-                onCheckedChange = { onUpdateWidgetConfig(widgetConfig.copy(showScreenTime = it)) }
-            )
-            WidgetToggleRow(
-                title = "Jam Dunia (Jakarta, Tokyo, London)",
-                subtitle = "Sinkron zona waktu otomatis",
-                checked = widgetConfig.showWorldClock,
-                onCheckedChange = { onUpdateWidgetConfig(widgetConfig.copy(showWorldClock = it)) }
-            )
-            WidgetToggleRow(
-                title = "Kenangan / Foto Pilihan",
-                subtitle = "Kartu editorial glass ala iOS Photos",
-                checked = widgetConfig.showMemories,
-                onCheckedChange = { onUpdateWidgetConfig(widgetConfig.copy(showMemories = it)) }
-            )
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(46.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(CyanRefraction.copy(alpha = 0.20f))
-                    .border(1.dp, CyanRefraction.copy(alpha = 0.42f), RoundedCornerShape(12.dp))
-                    .clickable(onClick = onJumpToTodayView),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "← Buka Today View (Widget)",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFFBAE6FD)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun WidgetToggleRow(
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (checked) CyanRefraction.copy(alpha = 0.12f) else Color(0x12FFFFFF))
-            .border(
-                1.dp,
-                if (checked) CyanRefraction.copy(alpha = 0.40f) else Color(0x1CFFFFFF),
-                RoundedCornerShape(14.dp)
-            )
-            .clickable { onCheckedChange(!checked) }
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.labelSmall,
-                color = TextSecondaryLight,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        Spacer(modifier = Modifier.width(8.dp))
-        Checkbox(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            colors = CheckboxDefaults.colors(
-                checkedColor = CyanRefraction,
-                uncheckedColor = TextSecondaryLight,
-                checkmarkColor = ObsidianBlack
-            )
-        )
-    }
-}
-
-@Composable
-private fun AtmoWallpaperTab(
+private fun WallpaperAndAtmoGroup(
     config: AtmoWallpaperConfig,
+    telemetry: DeviceTelemetry,
     onUpdateConfig: (AtmoWallpaperConfig) -> Unit,
     onSetEffect: (AtmoEffect) -> Unit,
     onSetBehaviorMode: (WallpaperBehaviorMode) -> Unit,
@@ -636,249 +670,197 @@ private fun AtmoWallpaperTab(
     onStartLockPreview: () -> Unit
 ) {
     val context = LocalContext.current
+    var isAdvancedExpanded by remember { mutableStateOf(false) }
+    var behaviorMenuExpanded by remember { mutableStateOf(false) }
 
-    // Header & Test Unlock button matching prototype
-    LiquidGlassContainer(glassMode = GlassMaterialMode.TINTED, modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Efek Wallpaper (Live Engine)", style = MaterialTheme.typography.titleMedium, color = Color.White)
-                    Text("100% Offline • Nothing OS & Atmo Engine Style", style = MaterialTheme.typography.labelSmall, color = TextSecondaryLight)
-                }
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(CyanRefraction)
-                        .clickable(onClick = onStartLockPreview)
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
-                ) {
-                    Text(
-                        text = "Uji Unlock",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = ObsidianBlack
-                    )
-                }
-            }
-
-            // 7 Effects 2-column Grid matching prototype
-            val fxPairs = AtmoEffect.entries.dropLast(1).chunked(2)
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                fxPairs.forEach { pair ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        pair.forEach { eff ->
-                            AtmoEffectGridTile(
-                                effect = eff,
-                                selected = config.effect == eff,
-                                onClick = { onSetEffect(eff) },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-                }
-                val vhs = AtmoEffect.VHS_TAPE
-                AtmoEffectGridTile(
-                    effect = vhs,
-                    selected = config.effect == vhs,
-                    labelOverride = "VHS Tape (Retro Scanlines)",
-                    onClick = { onSetEffect(vhs) },
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        }
-    }
-
-    // Lock Clock Preview & Behavior Mode
     val nowTime = remember { LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm")) }
     val nowDate = remember {
-        LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, d MMMM", Locale.forLanguageTag("id-ID")))
+        LocalDate.now().format(DateTimeFormatter.ofPattern("EEE, d MMM", Locale.forLanguageTag("id-ID")))
             .replaceFirstChar { it.uppercase() }
     }
 
-    LiquidGlassContainer(glassMode = GlassMaterialMode.TINTED, modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+    val screenRatio = remember(telemetry.screenWidthPx, telemetry.screenHeightPx) {
+        if (telemetry.screenHeightPx > 0) {
+            (telemetry.screenWidthPx.toFloat() / telemetry.screenHeightPx.toFloat()).coerceIn(0.42f, 0.62f)
+        } else {
+            1208f / 2644f
+        }
+    }
+
+    IosGroupSection(title = "Wallpaper & Atmo Engine") {
+        // 1. Pratinjau Mini Live
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(152.dp)
+                    .aspectRatio(screenRatio)
+                    .clip(RoundedCornerShape(24.dp))
+                    .border(1.5.dp, Color(0x4DFFFFFF), RoundedCornerShape(24.dp))
             ) {
-                Text("Jam Wallpaper (Lock)", style = MaterialTheme.typography.titleMedium, color = Color.White)
-                Text("Pratinjau Live", style = MaterialTheme.typography.labelSmall, color = MintCharge)
-            }
-            Spacer(modifier = Modifier.height(10.dp))
-            AtmoLockClockPreview(
-                clockStyle = config.lockClockStyle,
-                timeString = nowTime,
-                dateString = nowDate
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                LockClockStyle.entries.forEach { style ->
-                    val selected = config.lockClockStyle == style
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(40.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (selected) CyanRefraction else Color(0x1CFFFFFF))
-                            .clickable { onSetLockClockStyle(style) },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = style.label,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (selected) ObsidianBlack else Color.White
-                        )
-                    }
-                }
-            }
+                // Render live wallpaper (Preset, GradientPreset, & LocalUri) + active Atmo effect
+                AtmoWallpaperBackground(
+                    config = config,
+                    isLocked = (config.behaviorMode == WallpaperBehaviorMode.NORMAL),
+                    unlockRevealTrigger = 0,
+                    modifier = Modifier.fillMaxSize()
+                )
 
-            Spacer(modifier = Modifier.height(14.dp))
-            Text(
-                text = "Perilaku Efek (Lock ↔ Home)",
-                style = MaterialTheme.typography.labelMedium,
-                color = TextSecondaryLight,
-                modifier = Modifier.align(Alignment.Start)
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                WallpaperBehaviorMode.entries.forEach { mode ->
-                    val selected = config.behaviorMode == mode
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (selected) CyanRefraction.copy(alpha = 0.24f) else Color(0x18FFFFFF))
-                            .border(1.dp, if (selected) CyanRefraction else Color(0x28FFFFFF), RoundedCornerShape(12.dp))
-                            .clickable { onSetBehaviorMode(mode) }
-                            .padding(horizontal = 8.dp, vertical = 10.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            text = mode.label,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (selected) Color(0xFFBAE6FD) else Color.White,
-                            maxLines = 1
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = mode.subtitle,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (selected) CyanRefraction.copy(alpha = 0.85f) else TextTertiaryLight,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    // Fine-Tuning Sliders
-    LiquidGlassContainer(glassMode = GlassMaterialMode.TINTED, modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Fine-Tuning Sliders", style = MaterialTheme.typography.titleMedium, color = Color.White)
-            SliderRow(
-                label = "Blur",
-                valueLabel = "${config.blurDp.roundToInt()}dp",
-                value = config.blurDp,
-                range = 0f..18f,
-                onValueChange = { onUpdateConfig(config.copy(blurDp = it)) }
-            )
-            SliderRow(
-                label = "Dimness",
-                valueLabel = "${(config.dimness * 100).roundToInt()}%",
-                value = config.dimness,
-                range = 0f..0.65f,
-                onValueChange = { onUpdateConfig(config.copy(dimness = it)) }
-            )
-            SliderRow(
-                label = "Grain",
-                valueLabel = "${(config.grainAmount * 100).roundToInt()}%",
-                value = config.grainAmount,
-                range = 0f..0.40f,
-                onValueChange = { onUpdateConfig(config.copy(grainAmount = it)) }
-            )
-            SliderRow(
-                label = "Durasi",
-                valueLabel = "${config.transitionDurationMs}ms",
-                value = config.transitionDurationMs.toFloat(),
-                range = 150f..1000f,
-                onValueChange = { onUpdateConfig(config.copy(transitionDurationMs = it.roundToInt())) }
-            )
-        }
-    }
-
-    // Local Upload & 5s Auto-Rotate Playlist
-    LiquidGlassContainer(glassMode = GlassMaterialMode.TINTED, modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
+                // Live Lock Clock Style overlay
+                Column(
                     modifier = Modifier
-                        .weight(1f)
-                        .height(44.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0x1EFFFFFF))
-                        .clickable(onClick = onPickPhotoClick)
-                        .testTag("atmo_pick_photo_btn")
-                ) {
-                    Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = "Upload Foto Lokal", tint = CyanRefraction, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("+ Upload Foto Lokal", style = MaterialTheme.typography.labelMedium, color = Color.White)
-                }
-
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(44.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(if (config.autoRotatePlaylist) MintCharge.copy(alpha = 0.25f) else Color(0x14FFFFFF))
-                        .border(
-                            1.dp,
-                            if (config.autoRotatePlaylist) MintCharge.copy(alpha = 0.55f) else Color(0x28FFFFFF),
-                            RoundedCornerShape(12.dp)
-                        )
-                        .clickable { onUpdateConfig(config.copy(autoRotatePlaylist = !config.autoRotatePlaylist)) },
-                    contentAlignment = Alignment.Center
+                        .align(Alignment.TopCenter)
+                        .padding(top = 24.dp, start = 8.dp, end = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        text = if (config.autoRotatePlaylist) "Auto Playlist: ON (5s)" else "Auto Playlist: OFF",
-                        style = MaterialTheme.typography.labelMedium,
+                        text = nowDate,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.88f),
+                        maxLines = 1
+                    )
+                    AtmoStyledClockText(
+                        clockStyle = config.lockClockStyle,
+                        timeString = nowTime,
+                        fontSize = 36.sp
+                    )
+                }
+
+                // Active effect pill at top-left? Keep clean, only compact Uji Unlock at bottom-right
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(8.dp)
+                        .minimumInteractiveComponentSize()
+                        .clip(CircleShape)
+                        .background(Color(0xB8020617))
+                        .border(1.dp, CyanRefraction.copy(alpha = 0.55f), CircleShape)
+                        .clickable(onClick = onStartLockPreview)
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.LockOpen,
+                        contentDescription = "Uji Unlock",
+                        tint = CyanRefraction,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = "Uji Unlock",
+                        style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (config.autoRotatePlaylist) Color(0xFFA7F3D0) else Color.White
+                        color = Color.White,
+                        maxLines = 1
                     )
                 }
             }
+        }
 
-            Spacer(modifier = Modifier.height(12.dp))
-            val allSources = remember(config.playlist) {
-                (BuiltInWallpapers.all + config.playlist).distinctBy { it.id }
+        IosFullDivider()
+
+        // 2. Sumber Wallpaper (Horizontal thumbnail strip + "+ Galeri" + Auto Playlist switch)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IosIconBadge(icon = Icons.Rounded.Wallpaper, tint = CyanRefraction)
+                Spacer(modifier = Modifier.width(12.dp))
+                Text(
+                    text = "Sumber Wallpaper",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1
+                )
+                Text(
+                    text = config.activeSource.title,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = CyanRefraction,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
+
+            val allSources = remember(config.playlist, config.activeSource) {
+                (BuiltInWallpapers.all + config.playlist + config.activeSource).distinctBy { it.id }
+            }
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.Top
             ) {
+                // "+ Galeri" tile
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.width(64.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(90.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0x1C38BDF8))
+                            .border(1.dp, CyanRefraction.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                            .clickable(onClick = onPickPhotoClick)
+                            .testTag("atmo_pick_photo_btn"),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AddPhotoAlternate,
+                            contentDescription = "Tambah Foto Galeri",
+                            tint = CyanRefraction,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "+ Galeri",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFFBAE6FD),
+                            maxLines = 1
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Foto Lokal",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextTertiaryLight,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
                 allSources.forEach { src ->
                     val isActive = config.activeSource.id == src.id
                     val inPlaylist = config.playlist.any { it.id == src.id }
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.width(64.dp)
+                    ) {
                         Box(
                             modifier = Modifier
-                                .size(width = 68.dp, height = 102.dp)
+                                .fillMaxWidth()
+                                .height(90.dp)
                                 .clip(RoundedCornerShape(14.dp))
                                 .border(
-                                    width = if (isActive) 2.5.dp else 1.dp,
-                                    color = if (isActive) CyanRefraction else Color(0x44FFFFFF),
+                                    width = if (isActive) 2.dp else 1.dp,
+                                    color = if (isActive) CyanRefraction else Color(0x36FFFFFF),
                                     shape = RoundedCornerShape(14.dp)
                                 )
                                 .clickable { onUpdateConfig(config.copy(activeSource = src)) }
@@ -894,22 +876,40 @@ private fun AtmoWallpaperTab(
                                     modifier = Modifier.fillMaxSize()
                                 )
                                 is WallpaperSource.LocalUri -> AsyncImage(
-                                    model = ImageRequest.Builder(context).data(Uri.parse(src.uriString)).build(),
+                                    model = ImageRequest.Builder(context)
+                                        .data(Uri.parse(src.uriString))
+                                        .crossfade(true)
+                                        .build(),
                                     contentDescription = src.title,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()
                                 )
                             }
-                            Icon(
-                                imageVector = if (inPlaylist) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-                                contentDescription = "Playlist ${src.title}",
-                                tint = if (inPlaylist) MintCharge else Color.White.copy(alpha = 0.7f),
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(4.dp)
-                                    .size(18.dp)
-                                    .clickable { onTogglePlaylistSource(src) }
-                            )
+
+                            if (config.autoRotatePlaylist) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .minimumInteractiveComponentSize()
+                                        .padding(4.dp)
+                                        .size(20.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0x88020617))
+                                        .clickable { onTogglePlaylistSource(src) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = if (inPlaylist) {
+                                            Icons.Rounded.CheckCircle
+                                        } else {
+                                            Icons.Rounded.RadioButtonUnchecked
+                                        },
+                                        contentDescription = "Playlist ${src.title}",
+                                        tint = if (inPlaylist) MintCharge else Color.White.copy(alpha = 0.78f),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
                         }
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
@@ -917,48 +917,557 @@ private fun AtmoWallpaperTab(
                             style = MaterialTheme.typography.labelSmall,
                             color = if (isActive) CyanRefraction else TextSecondaryLight,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.width(68.dp)
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
             }
+        }
 
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = "Diproses 100% lokal di perangkat (offline-first). Saat memakai foto sendiri, semua efek dan transisi langsung diterapkan tanpa upload ke server.",
-                style = MaterialTheme.typography.labelSmall,
-                color = TextTertiaryLight
+        IosInsetDivider()
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable {
+                    onUpdateConfig(config.copy(autoRotatePlaylist = !config.autoRotatePlaylist))
+                }
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IosIconBadge(icon = Icons.Rounded.AutoAwesome, tint = MintCharge)
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Auto Playlist",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    maxLines = 1
+                )
+                Text(
+                    text = "Rotasi wallpaper tiap 5 detik",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondaryLight,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Switch(
+                checked = config.autoRotatePlaylist,
+                onCheckedChange = { onUpdateConfig(config.copy(autoRotatePlaylist = it)) },
+                colors = iosSwitchColors()
             )
+        }
+
+        IosFullDivider()
+
+        // 3. Efek Atmo (2-row minimalist chips)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Efek Atmo",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    maxLines = 1
+                )
+                Text(
+                    text = config.effect.subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondaryLight,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            val row1 = listOf(
+                AtmoEffect.ORIGINAL to "Original",
+                AtmoEffect.ATMOSPHERE to "Atmosphere",
+                AtmoEffect.REEDED_GLASS to "Reeded",
+                AtmoEffect.FROSTED_BLUR to "Frosted"
+            )
+            val row2 = listOf(
+                AtmoEffect.HALFTONE_PRINT to "Halftone",
+                AtmoEffect.COLOR_FILL_BW to "B&W",
+                AtmoEffect.VHS_TAPE to "VHS"
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                row1.forEach { (effect, shortLabel) ->
+                    AtmoMinimalChip(
+                        label = shortLabel,
+                        selected = config.effect == effect,
+                        onClick = { onSetEffect(effect) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                row2.forEach { (effect, shortLabel) ->
+                    AtmoMinimalChip(
+                        label = shortLabel,
+                        selected = config.effect == effect,
+                        onClick = { onSetEffect(effect) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Spacer(modifier = Modifier.weight(1f))
+            }
+        }
+
+        IosFullDivider()
+
+        // 4a. Mode Transisi (Picker)
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { behaviorMenuExpanded = true }
+                    .padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IosIconBadge(icon = Icons.Rounded.Animation, tint = VioletPrism)
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Mode Transisi",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = config.behaviorMode.subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondaryLight,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0x1EFFFFFF))
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = behaviorDisplayLabel(config.behaviorMode),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = CyanRefraction,
+                        maxLines = 1
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Icon(
+                        imageVector = Icons.Rounded.UnfoldMore,
+                        contentDescription = "Pilih Mode Transisi",
+                        tint = CyanRefraction,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+
+            DropdownMenu(
+                expanded = behaviorMenuExpanded,
+                onDismissRequest = { behaviorMenuExpanded = false },
+                containerColor = Color(0xF50F172A)
+            ) {
+                WallpaperBehaviorMode.entries.forEach { mode ->
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = behaviorDisplayLabel(mode),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (config.behaviorMode == mode) FontWeight.Bold else FontWeight.Normal,
+                                color = if (config.behaviorMode == mode) CyanRefraction else Color.White
+                            )
+                        },
+                        onClick = {
+                            behaviorMenuExpanded = false
+                            onSetBehaviorMode(mode)
+                        }
+                    )
+                }
+            }
+        }
+
+        IosInsetDivider()
+
+        // 4b. Jam Layar Kunci (Segmented Pill)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IosIconBadge(icon = Icons.Rounded.Schedule, tint = AmberSun)
+                Spacer(modifier = Modifier.width(12.dp))
+                Text(
+                    text = "Jam Layar Kunci",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    maxLines = 1
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0x66020617))
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                LockClockStyle.entries.forEach { style ->
+                    val selected = config.lockClockStyle == style
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(38.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(if (selected) Color(0x36FFFFFF) else Color.Transparent)
+                            .clickable { onSetLockClockStyle(style) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = style.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) Color.White else TextSecondaryLight,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+
+        IosFullDivider()
+
+        // 5. Fine-Tuning (Collapsible Accordion - default collapsed)
+        val chevronRotation by animateFloatAsState(
+            targetValue = if (isAdvancedExpanded) 180f else 0f,
+            animationSpec = tween(220),
+            label = "advancedChevron"
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { isAdvancedExpanded = !isAdvancedExpanded }
+                .padding(12.dp)
+                .testTag("atmo_advanced_accordion"),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IosIconBadge(icon = Icons.Rounded.Tune, tint = Color(0xFFE2E8F0))
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Penyesuaian Lanjutan",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    maxLines = 1
+                )
+                Text(
+                    text = "Blur ${config.blurDp.roundToInt()}dp • Dim ${(config.dimness * 100).roundToInt()}% • Grain ${(config.grainAmount * 100).roundToInt()}%",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondaryLight,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Icon(
+                imageVector = Icons.Rounded.ExpandMore,
+                contentDescription = if (isAdvancedExpanded) "Tutup Penyesuaian Lanjutan" else "Buka Penyesuaian Lanjutan",
+                tint = TextSecondaryLight,
+                modifier = Modifier
+                    .size(22.dp)
+                    .rotate(chevronRotation)
+            )
+        }
+
+        AnimatedVisibility(
+            visible = isAdvancedExpanded,
+            enter = fadeIn(tween(200)) + expandVertically(tween(240)),
+            exit = fadeOut(tween(150)) + shrinkVertically(tween(200))
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                HorizontalDivider(color = IosDividerColor, thickness = 0.8.dp)
+                Spacer(modifier = Modifier.height(2.dp))
+                CompactSliderRow(
+                    label = "Blur",
+                    valueLabel = "${config.blurDp.roundToInt()}dp",
+                    value = config.blurDp,
+                    range = 0f..32f,
+                    onValueChange = { onUpdateConfig(config.copy(blurDp = it)) }
+                )
+                CompactSliderRow(
+                    label = "Dimness",
+                    valueLabel = "${(config.dimness * 100).roundToInt()}%",
+                    value = config.dimness,
+                    range = 0f..0.65f,
+                    onValueChange = { onUpdateConfig(config.copy(dimness = it)) }
+                )
+                CompactSliderRow(
+                    label = "Grain",
+                    valueLabel = "${(config.grainAmount * 100).roundToInt()}%",
+                    value = config.grainAmount,
+                    range = 0f..0.40f,
+                    onValueChange = { onUpdateConfig(config.copy(grainAmount = it)) }
+                )
+                CompactSliderRow(
+                    label = "Durasi",
+                    valueLabel = "${config.transitionDurationMs}ms",
+                    value = config.transitionDurationMs.toFloat(),
+                    range = 150f..1000f,
+                    onValueChange = { onUpdateConfig(config.copy(transitionDurationMs = it.roundToInt())) }
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun AtmoEffectGridTile(
-    effect: AtmoEffect,
+private fun TodayViewAndSystemGroup(
+    widgetConfig: TodayWidgetConfig,
+    xosChecklist: XosSetupChecklist,
+    telemetry: DeviceTelemetry,
+    hiddenHomeAppsCount: Int,
+    onUpdateWidgetConfig: (TodayWidgetConfig) -> Unit,
+    onRestoreHiddenHomeApps: () -> Unit,
+    onSimulateAppInstall: () -> Unit,
+    onOpenDefaultHome: () -> Unit,
+    onOpenAutoStart: () -> Unit,
+    onOpenBatterySettings: () -> Unit,
+    onOpenRefreshRateSettings: () -> Unit,
+    onToggleXosFlag: (Boolean?, Boolean?, Boolean?) -> Unit
+) {
+    val context = LocalContext.current
+
+    IosGroupSection(title = "Today View & Sistem") {
+        // 1. 5 Widget Eksklusif Today View
+        WidgetSwitchRow(
+            icon = Icons.Rounded.BatteryChargingFull,
+            iconTint = MintCharge,
+            title = "Cincin Baterai",
+            checked = widgetConfig.showBatteries,
+            onCheckedChange = { onUpdateWidgetConfig(widgetConfig.copy(showBatteries = it)) }
+        )
+        IosInsetDivider()
+        WidgetSwitchRow(
+            icon = Icons.Rounded.CheckCircleOutline,
+            iconTint = AmberSun,
+            title = "Pengingat",
+            checked = widgetConfig.showReminders,
+            onCheckedChange = { onUpdateWidgetConfig(widgetConfig.copy(showReminders = it)) }
+        )
+        IosInsetDivider()
+        WidgetSwitchRow(
+            icon = Icons.Rounded.BarChart,
+            iconTint = VioletPrism,
+            title = "Durasi Layar",
+            checked = widgetConfig.showScreenTime,
+            onCheckedChange = { onUpdateWidgetConfig(widgetConfig.copy(showScreenTime = it)) }
+        )
+        IosInsetDivider()
+        WidgetSwitchRow(
+            icon = Icons.Rounded.Public,
+            iconTint = CyanRefraction,
+            title = "Jam Dunia",
+            checked = widgetConfig.showWorldClock,
+            onCheckedChange = { onUpdateWidgetConfig(widgetConfig.copy(showWorldClock = it)) }
+        )
+        IosInsetDivider()
+        WidgetSwitchRow(
+            icon = Icons.Rounded.PhotoLibrary,
+            iconTint = CoralAlert,
+            title = "Kenangan Pilihan",
+            checked = widgetConfig.showMemories,
+            onCheckedChange = { onUpdateWidgetConfig(widgetConfig.copy(showMemories = it)) }
+        )
+
+        IosFullDivider()
+
+        // 2. Setup & Izin Sistem (live status + direct system settings tap)
+        SystemSetupRow(
+            icon = Icons.Rounded.Home,
+            iconTint = CobaltGlow,
+            title = "Default Home App",
+            statusActive = xosChecklist.isDefaultHome,
+            statusLabel = if (xosChecklist.isDefaultHome) "Aktif" else "Perlu Diatur",
+            onClick = {
+                Toast.makeText(context, "Membuka pengaturan Default Home App…", Toast.LENGTH_SHORT).show()
+                onOpenDefaultHome()
+            }
+        )
+        IosInsetDivider()
+        SystemSetupRow(
+            icon = Icons.Rounded.Memory,
+            iconTint = CyanRefraction,
+            title = "Auto-Start",
+            statusActive = xosChecklist.autoStartConfirmed,
+            statusLabel = if (xosChecklist.autoStartConfirmed) "Aktif" else "Perlu Diatur",
+            onClick = {
+                onToggleXosFlag(true, null, null)
+                Toast.makeText(context, "Membuka pengaturan Auto-Start…", Toast.LENGTH_SHORT).show()
+                onOpenAutoStart()
+            }
+        )
+        IosInsetDivider()
+        SystemSetupRow(
+            icon = Icons.Rounded.BatteryChargingFull,
+            iconTint = MintCharge,
+            title = "Baterai Unrestricted",
+            statusActive = xosChecklist.batteryUnrestrictedConfirmed,
+            statusLabel = if (xosChecklist.batteryUnrestrictedConfirmed) "Aktif" else "Perlu Diatur",
+            onClick = {
+                onToggleXosFlag(null, true, null)
+                Toast.makeText(context, "Membuka pengaturan Baterai Unrestricted…", Toast.LENGTH_SHORT).show()
+                onOpenBatterySettings()
+            }
+        )
+        IosInsetDivider()
+        val refreshActive = telemetry.refreshRateHz >= 120 || xosChecklist.refreshRate144Confirmed
+        SystemSetupRow(
+            icon = Icons.Rounded.Speed,
+            iconTint = AmberSun,
+            title = "Refresh Rate",
+            statusActive = refreshActive,
+            statusLabel = if (refreshActive) "Aktif (${telemetry.refreshRateHz}Hz)" else "Perlu Diatur (${telemetry.refreshRateHz}Hz)",
+            onClick = {
+                Toast.makeText(context, "Membuka pengaturan Layar & Refresh Rate…", Toast.LENGTH_SHORT).show()
+                onOpenRefreshRateSettings()
+            }
+        )
+
+        IosInsetDivider()
+
+        // 3. Simulasi Install App (Uji animasi App Store pie progress di Home)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 48.dp)
+                .clickable(onClick = onSimulateAppInstall)
+                .padding(12.dp)
+                .testTag("simulate_install_btn"),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IosIconBadge(icon = Icons.Rounded.SystemUpdate, tint = CyanRefraction)
+            Spacer(modifier = Modifier.width(12.dp))
+            Text(
+                text = "Simulasi Install App",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = "Uji Progress",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = CyanRefraction,
+                maxLines = 1
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = "Jalankan Simulasi Install App",
+                tint = TextTertiaryLight,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+
+        if (hiddenHomeAppsCount > 0) {
+            IosFullDivider()
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        onRestoreHiddenHomeApps()
+                        Toast.makeText(
+                            context,
+                            "$hiddenHomeAppsCount ikon dikembalikan ke Home",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                    .padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IosIconBadge(icon = Icons.Rounded.RestartAlt, tint = AmberSun)
+                Spacer(modifier = Modifier.width(12.dp))
+                Text(
+                    text = "Pulihkan $hiddenHomeAppsCount Ikon Tersembunyi",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = AmberSun,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = "Pulihkan",
+                    tint = AmberSun,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AtmoMinimalChip(
+    label: String,
     selected: Boolean,
-    labelOverride: String? = null,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (selected) CyanRefraction.copy(alpha = 0.25f) else Color(0x14FFFFFF))
+            .minimumInteractiveComponentSize()
+            .height(40.dp)
+            .clip(RoundedCornerShape(11.dp))
+            .background(if (selected) CyanRefraction.copy(alpha = 0.24f) else Color(0x16FFFFFF))
             .border(
-                1.dp,
-                if (selected) CyanRefraction.copy(alpha = 0.55f) else Color(0x1CFFFFFF),
-                RoundedCornerShape(12.dp)
+                width = 1.dp,
+                color = if (selected) CyanRefraction.copy(alpha = 0.60f) else Color(0x1EFFFFFF),
+                shape = RoundedCornerShape(11.dp)
             )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 11.dp)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
     ) {
         Text(
-            text = labelOverride ?: effect.label,
+            text = label,
             style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = if (selected) Color(0xFFBAE6FD) else Color.White,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = if (selected) Color(0xFFE0F2FE) else Color.White,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -966,20 +1475,30 @@ private fun AtmoEffectGridTile(
 }
 
 @Composable
-private fun SliderRow(
+private fun CompactSliderRow(
     label: String,
     valueLabel: String,
     value: Float,
     range: ClosedFloatingPointRange<Float>,
     onValueChange: (Float) -> Unit
 ) {
-    Column {
+    Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(label, style = MaterialTheme.typography.labelMedium, color = TextSecondaryLight)
-            Text(valueLabel, style = MaterialTheme.typography.labelMedium, color = CyanRefraction)
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = TextSecondaryLight
+            )
+            Text(
+                text = valueLabel,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = CyanRefraction
+            )
         }
         Slider(
             value = value.coerceIn(range.start, range.endInclusive),
@@ -995,151 +1514,96 @@ private fun SliderRow(
 }
 
 @Composable
-private fun Xos16SetupTab(
-    checklist: XosSetupChecklist,
-    onOpenDefaultHome: () -> Unit,
-    onOpenAutoStart: () -> Unit,
-    onOpenBatterySettings: () -> Unit,
-    onOpenRefreshRateSettings: () -> Unit,
-    onToggleFlag: (Boolean?, Boolean?, Boolean?) -> Unit
-) {
-    // Hardware Calibration Card matching prototype
-    LiquidGlassContainer(glassMode = GlassMaterialMode.TINTED, modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Kalibrasi Hardware GT 50 Pro", style = MaterialTheme.typography.titleMedium, color = Color.White)
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Layar", style = MaterialTheme.typography.labelMedium, color = TextSecondaryLight)
-                Text("1208×2644 • 144Hz AMOLED", style = MaterialTheme.typography.labelMedium, color = CyanRefraction)
-            }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Control Center & Island", style = MaterialTheme.typography.labelMedium, color = TextSecondaryLight)
-                Text("Bawaan XOS 16", style = MaterialTheme.typography.labelMedium, color = MintCharge)
-            }
-        }
-    }
-
-    val doneCount = listOf(
-        checklist.isDefaultHome,
-        checklist.autoStartConfirmed,
-        checklist.batteryUnrestrictedConfirmed,
-        checklist.refreshRate144Confirmed
-    ).count { it }
-
-    LiquidGlassContainer(glassMode = GlassMaterialMode.TINTED, modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(
-                text = "Checklist setup ringan di XOS 16 (tidak perlu izin overlay atau notification listener):",
-                style = MaterialTheme.typography.labelMedium,
-                color = TextSecondaryLight
-            )
-
-            XosChecklistRow(
-                stepNumber = "1",
-                title = "Set sebagai Default Home App (Launcher)",
-                subtitle = if (checklist.isDefaultHome) "Terdeteksi aktif sebagai Launcher utama" else "Pilih GlassHome di Default Apps",
-                checked = checklist.isDefaultHome,
-                onCheckedChange = { onOpenDefaultHome() },
-                onActionClick = onOpenDefaultHome
-            )
-
-            XosChecklistRow(
-                stepNumber = "2",
-                title = "Aktifkan Auto-Start di Phone Master XOS 16",
-                subtitle = "Izinkan GlassHome berjalan otomatis saat boot",
-                checked = checklist.autoStartConfirmed,
-                onCheckedChange = { onToggleFlag(it, null, null) },
-                onActionClick = onOpenAutoStart
-            )
-
-            XosChecklistRow(
-                stepNumber = "3",
-                title = "Set baterai ke Unrestricted agar tidak di-reload",
-                subtitle = "Mencegah sistem XOS menutup launcher",
-                checked = checklist.batteryUnrestrictedConfirmed,
-                onCheckedChange = { onToggleFlag(null, it, null) },
-                onActionClick = onOpenBatterySettings
-            )
-
-            XosChecklistRow(
-                stepNumber = "4",
-                title = "Kunci/aktifkan Refresh Rate 144Hz untuk launcher",
-                subtitle = "Atur Layar > Refresh Rate ke 144Hz",
-                checked = checklist.refreshRate144Confirmed,
-                onCheckedChange = { onToggleFlag(null, null, it) },
-                onActionClick = onOpenRefreshRateSettings
-            )
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(CyanRefraction.copy(alpha = 0.12f))
-                    .border(1.dp, CyanRefraction.copy(alpha = 0.30f), RoundedCornerShape(14.dp))
-                    .padding(12.dp)
-            ) {
-                Text(
-                    text = "Progres kesiapan: $doneCount / 4 selesai.",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFFE0F2FE)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun XosChecklistRow(
-    stepNumber: String,
+private fun WidgetSwitchRow(
+    icon: ImageVector,
+    iconTint: Color,
     title: String,
-    subtitle: String,
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    onActionClick: () -> Unit
+    onCheckedChange: (Boolean) -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (checked) MintCharge.copy(alpha = 0.10f) else Color(0x14FFFFFF))
-            .border(
-                1.dp,
-                if (checked) MintCharge.copy(alpha = 0.45f) else Color(0x20FFFFFF),
-                RoundedCornerShape(14.dp)
-            )
-            .padding(horizontal = 8.dp, vertical = 8.dp),
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Checkbox(
+        IosIconBadge(icon = icon, tint = iconTint)
+        Spacer(modifier = Modifier.width(12.dp))
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            color = Color.White,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
-            colors = CheckboxDefaults.colors(
-                checkedColor = MintCharge,
-                uncheckedColor = TextSecondaryLight,
-                checkmarkColor = ObsidianBlack
-            )
+            colors = iosSwitchColors()
         )
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = "$stepNumber. $title",
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    textDecoration = if (checked) TextDecoration.LineThrough else TextDecoration.None
-                ),
-                fontWeight = FontWeight.SemiBold,
-                color = if (checked) Color(0xFFA7F3D0) else Color.White
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.labelSmall,
-                color = TextSecondaryLight
-            )
-        }
-        IconButton(onClick = onActionClick) {
-            Icon(
-                imageVector = Icons.Rounded.OpenInNew,
-                contentDescription = "Buka Pengaturan $title",
-                tint = CyanRefraction
-            )
-        }
     }
+}
+
+@Composable
+private fun SystemSetupRow(
+    icon: ImageVector,
+    iconTint: Color,
+    title: String,
+    statusActive: Boolean,
+    statusLabel: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 48.dp)
+            .clickable(onClick = onClick)
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IosIconBadge(icon = icon, tint = iconTint)
+        Spacer(modifier = Modifier.width(12.dp))
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            color = Color.White,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = statusLabel,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = if (statusActive) MintCharge else AmberSun,
+            maxLines = 1
+        )
+        Spacer(modifier = Modifier.width(4.dp))
+        Icon(
+            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            contentDescription = "Buka $title",
+            tint = TextTertiaryLight,
+            modifier = Modifier.size(18.dp)
+        )
+    }
+}
+
+@Composable
+private fun iosSwitchColors() = SwitchDefaults.colors(
+    checkedThumbColor = Color.White,
+    checkedTrackColor = MintCharge,
+    uncheckedThumbColor = Color(0xFFE2E8F0),
+    uncheckedTrackColor = Color(0x33FFFFFF),
+    uncheckedBorderColor = Color(0x28FFFFFF)
+)
+
+private fun behaviorDisplayLabel(mode: WallpaperBehaviorMode): String = when (mode) {
+    WallpaperBehaviorMode.ALWAYS -> "Always"
+    WallpaperBehaviorMode.NORMAL -> "Normal (Blur → Tajam)"
+    WallpaperBehaviorMode.REVERSE -> "Reverse (Tajam → Blur)"
 }

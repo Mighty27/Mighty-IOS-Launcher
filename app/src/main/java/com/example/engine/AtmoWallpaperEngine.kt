@@ -38,16 +38,20 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -71,8 +75,10 @@ import com.example.model.WallpaperBehaviorMode
 import com.example.model.WallpaperSource
 import com.example.ui.theme.CyanRefraction
 import com.example.ui.theme.OutfitFontFamily
+import kotlinx.coroutines.delay
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -119,19 +125,29 @@ fun AtmoWallpaperBackground(
     }
 
     val effectiveBlurDp = remember(config.effect, config.blurDp, effectIntensity) {
+        val clampedBlur = config.blurDp.coerceIn(0f, 32f)
         val base = when (config.effect) {
             AtmoEffect.ORIGINAL -> 0f
-            AtmoEffect.FROSTED_BLUR -> maxOf(config.blurDp, 16f).coerceAtMost(18f)
-            AtmoEffect.ATMOSPHERE -> config.blurDp.coerceAtMost(18f)
-            AtmoEffect.REEDED_GLASS -> config.blurDp.coerceAtMost(16f)
-            AtmoEffect.HALFTONE_PRINT -> (config.blurDp * 0.4f).coerceAtMost(12f)
-            AtmoEffect.COLOR_FILL_BW -> (config.blurDp * 0.35f).coerceAtMost(12f)
+            AtmoEffect.FROSTED_BLUR -> clampedBlur
+            AtmoEffect.ATMOSPHERE -> clampedBlur
+            AtmoEffect.REEDED_GLASS -> clampedBlur.coerceAtMost(24f)
+            AtmoEffect.HALFTONE_PRINT -> (clampedBlur * 0.4f).coerceAtMost(16f)
+            AtmoEffect.COLOR_FILL_BW -> (clampedBlur * 0.35f).coerceAtMost(16f)
             AtmoEffect.VHS_TAPE -> 0f
         }
         base * effectIntensity
     }
 
-    val colorFilter = remember(config.effect, effectIntensity) {
+    // Android 10-11 (API 29-30) lack RenderEffect.createBlurEffect; provide smooth scrim + saturation fallback
+    val legacyBlurFallback = remember(effectiveBlurDp) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && effectiveBlurDp > 0.4f) {
+            (effectiveBlurDp / 32f).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+    }
+
+    val colorFilter = remember(config.effect, effectIntensity, legacyBlurFallback) {
         when {
             effectIntensity < 0.05f -> null
             config.effect == AtmoEffect.COLOR_FILL_BW -> ColorFilter.colorMatrix(
@@ -152,10 +168,15 @@ fun AtmoWallpaperBackground(
                 }
             )
             config.effect == AtmoEffect.ATMOSPHERE -> ColorFilter.colorMatrix(
-                ColorMatrix().apply { setToSaturation(1f + 0.28f * effectIntensity) }
+                ColorMatrix().apply {
+                    setToSaturation((1f + 0.28f * effectIntensity) - 0.16f * legacyBlurFallback)
+                }
             )
             config.effect == AtmoEffect.VHS_TAPE -> ColorFilter.colorMatrix(
                 ColorMatrix().apply { setToSaturation(1f + 0.15f * effectIntensity) }
+            )
+            legacyBlurFallback > 0.01f -> ColorFilter.colorMatrix(
+                ColorMatrix().apply { setToSaturation(1f - 0.20f * legacyBlurFallback) }
             )
             else -> null
         }
@@ -171,7 +192,7 @@ fun AtmoWallpaperBackground(
                 .fillMaxSize()
                 .graphicsLayer {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && effectiveBlurDp > 0.4f) {
-                        val px = effectiveBlurDp.dp.toPx().coerceIn(1f, 48f)
+                        val px = effectiveBlurDp.dp.toPx().coerceIn(1f, 96f)
                         renderEffect = RenderEffect.createBlurEffect(px, px, Shader.TileMode.CLAMP)
                             .asComposeRenderEffect()
                     }
@@ -190,7 +211,10 @@ fun AtmoWallpaperBackground(
                     )
                 }
                 is WallpaperSource.GradientPreset -> {
-                    AuroraMeshWallpaperCanvas(modifier = blurModifier)
+                    AuroraMeshWallpaperCanvas(
+                        colorFilter = colorFilter,
+                        modifier = blurModifier
+                    )
                 }
                 is WallpaperSource.LocalUri -> {
                     val context = LocalContext.current
@@ -208,22 +232,30 @@ fun AtmoWallpaperBackground(
             }
         }
 
-        // Procedural Effect Overlay + Grain + Dim + Vignette + Unlock Flash (100% Offline)
+        // Procedural Effect Overlay + Grain + Dim + Legacy Blur Scrim + Unlock Flash (100% Offline)
         AtmoProceduralOverlay(
             effect = config.effect,
             intensity = effectIntensity,
             dimness = config.dimness * effectIntensity,
             grainAmount = config.grainAmount * effectIntensity,
+            legacyBlurScrim = legacyBlurFallback,
             flashAlpha = unlockFlashAlpha.value
         )
     }
 }
 
 @Composable
-fun AuroraMeshWallpaperCanvas(modifier: Modifier = Modifier) {
+fun AuroraMeshWallpaperCanvas(
+    modifier: Modifier = Modifier,
+    colorFilter: ColorFilter? = null
+) {
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
+        if (colorFilter != null) {
+            val paint = Paint().apply { this.colorFilter = colorFilter }
+            drawContext.canvas.saveLayer(Rect(0f, 0f, w, h), paint)
+        }
         drawRect(
             brush = Brush.linearGradient(
                 colors = listOf(Color(0xFF020617), Color(0xFF0F172A), Color(0xFF06141F)),
@@ -252,6 +284,9 @@ fun AuroraMeshWallpaperCanvas(modifier: Modifier = Modifier) {
                 radius = maxOf(w, h) * 0.62f
             )
         )
+        if (colorFilter != null) {
+            drawContext.canvas.restore()
+        }
     }
 }
 
@@ -261,6 +296,7 @@ private fun AtmoProceduralOverlay(
     intensity: Float,
     dimness: Float,
     grainAmount: Float,
+    legacyBlurScrim: Float,
     flashAlpha: Float
 ) {
     val stippleCoords = remember {
@@ -393,6 +429,11 @@ private fun AtmoProceduralOverlay(
             }
         }
 
+        if (legacyBlurScrim > 0.01f) {
+            drawRect(color = Color(0xFF0F172A).copy(alpha = 0.26f * legacyBlurScrim))
+            drawRect(color = Color.White.copy(alpha = 0.10f * legacyBlurScrim))
+        }
+
         if (dimness > 0.005f) {
             drawRect(color = Color(0xFF020617).copy(alpha = dimness.coerceIn(0f, 0.85f)))
         }
@@ -432,16 +473,25 @@ fun AtmoLockScreenOverlay(
     onUnlock: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val nowTime = remember { LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm")) }
-    val nowDate = remember {
-        LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, d MMMM", Locale.forLanguageTag("id-ID")))
-            .replaceFirstChar { it.uppercase() }
+    var currentZoned by remember { mutableStateOf(ZonedDateTime.now()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            val now = ZonedDateTime.now()
+            currentZoned = now
+            val millisIntoMin = now.second * 1000L + (now.nano / 1_000_000L)
+            delay((60_000L - millisIntoMin).coerceAtLeast(250L))
+        }
     }
 
-    val badgeText = if (behaviorMode == WallpaperBehaviorMode.REVERSE) {
-        "Atmo Reverse • Tajam di Lock"
-    } else {
-        "Atmo: ${effect.label}"
+    val timeFormatter = remember { DateTimeFormatter.ofPattern("HH:mm") }
+    val dateFormatter = remember { DateTimeFormatter.ofPattern("EEEE, d MMMM", Locale.forLanguageTag("id-ID")) }
+    val nowTime = currentZoned.format(timeFormatter)
+    val nowDate = currentZoned.format(dateFormatter).replaceFirstChar { it.uppercase() }
+
+    val badgeText = when (behaviorMode) {
+        WallpaperBehaviorMode.ALWAYS -> "Atmo Always • ${effect.label}"
+        WallpaperBehaviorMode.NORMAL -> "Atmo Normal • ${effect.label} di Lock"
+        WallpaperBehaviorMode.REVERSE -> "Atmo Reverse • Tajam di Lock"
     }
 
     Box(
@@ -570,7 +620,7 @@ fun AtmoLockClockPreview(
 }
 
 @Composable
-private fun AtmoStyledClockText(
+internal fun AtmoStyledClockText(
     clockStyle: LockClockStyle,
     timeString: String,
     fontSize: TextUnit

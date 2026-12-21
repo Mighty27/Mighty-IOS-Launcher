@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
@@ -20,6 +21,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -30,6 +32,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.model.GlassMaterialMode
@@ -41,9 +44,14 @@ import com.example.ui.theme.GlassWhiteClear
 import com.example.ui.theme.GlassWhiteTinted
 
 /**
- * Crisp rounded-square geometry matching iOS 26 icon & widget outlines (~24% corner radius).
+ * Crisp rounded-square geometry matching iOS 26 icon & widget outlines (22.5% corner radius).
  */
-val AppIconSquircleShape: Shape = RoundedCornerShape(percent = 24)
+val AppIconSquircleShape: Shape = RoundedCornerShape(
+    object : CornerSize {
+        override fun toPx(shapeSize: Size, density: Density): Float =
+            shapeSize.minDimension * 0.225f
+    }
+)
 val WidgetSquircleShape: Shape = RoundedCornerShape(24.dp)
 
 /**

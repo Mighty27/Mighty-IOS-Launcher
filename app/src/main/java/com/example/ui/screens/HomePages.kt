@@ -6,10 +6,12 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -19,6 +21,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -33,7 +36,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -52,8 +54,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -72,53 +78,46 @@ import com.example.engine.SquircleAppIcon
 import com.example.engine.WidgetSquircleShape
 import com.example.model.AppEntry
 import com.example.model.AppFolder
+import com.example.model.AppInstallState
 import com.example.model.DeviceTelemetry
 import com.example.model.GlassMaterialMode
+import com.example.model.HomePageItem
 import com.example.model.IconStyleMode
-import com.example.ui.theme.AmberSun
+import com.example.model.PendingAppInstall
 import com.example.ui.theme.CoralAlert
 import com.example.ui.theme.CyanRefraction
 import com.example.ui.theme.MintCharge
 import com.example.ui.theme.OutfitFontFamily
-import com.example.ui.theme.TextSecondaryLight
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-private sealed interface HomeGridItem {
-    data class FolderItem(val folder: AppFolder) : HomeGridItem
-    data class AppItem(val app: AppEntry) : HomeGridItem
-}
-
 @Composable
 fun Home1Page(
-    apps: List<AppEntry>,
+    items: List<HomePageItem>,
     allInstalledApps: List<AppEntry>,
-    folders: List<AppFolder>,
     telemetry: DeviceTelemetry,
+    weeklyScreenTimeHours: List<Pair<String, Float>>,
     glassMode: GlassMaterialMode,
     iconStyleMode: IconStyleMode,
     iconTintColor: Color,
+    iconScale: Float,
     isEditMode: Boolean,
     unlockRevealTrigger: Int,
     getAppIcon: (String, String) -> ImageBitmap?,
     onAppClick: (AppEntry) -> Unit,
     onFolderClick: (AppFolder) -> Unit,
+    onRemoveAppFromHome: (AppEntry) -> Unit,
+    onRemoveFolder: (AppFolder) -> Unit,
     onLongPressIcon: () -> Unit,
     onTapEmptySpace: () -> Unit,
     onLongPressEmptySpace: () -> Unit,
     onPullDownSpotlight: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val gridItems = remember(apps, folders) {
-        val pageFolders = folders.filter { it.pageIndex == 1 }.map { HomeGridItem.FolderItem(it) }
-        val loose = apps.map { HomeGridItem.AppItem(it) }
-        (pageFolders + loose).take(16) // 4x4 grid locked on 1 screen
-    }
-
-    // Smart Stack glides down from top on unlock (~380ms)
+    // Smart Stack slides down from top on unlock (~360ms)
     val widgetOffsetY = remember { Animatable(0f) }
     val widgetAlpha = remember { Animatable(1f) }
     LaunchedEffect(unlockRevealTrigger) {
@@ -140,10 +139,11 @@ fun Home1Page(
         onPullDownSpotlight = onPullDownSpotlight,
         modifier = modifier.testTag("home_1_page")
     ) {
-        // Smart Stack strictly locked to 128.dp + clipToBounds() so icons below NEVER jump
+        // Smart Stack strictly locked to 128.dp + clipToBounds() (equivalent to top 2 rows / 8 slots)
         SmartStackWidget(
             glassMode = glassMode,
             telemetry = telemetry,
+            weeklyScreenTimeHours = weeklyScreenTimeHours,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(128.dp)
@@ -157,76 +157,79 @@ fun Home1Page(
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        LockedFourByFourGrid(
-            items = gridItems,
+        // Remaining 16 slots (4x4 grid) below Smart Stack, locked 1 screen
+        LockedIosAppGrid(
+            items = items.take(16),
+            rowCount = 4,
             allInstalledApps = allInstalledApps,
             glassMode = glassMode,
             iconStyleMode = iconStyleMode,
             iconTintColor = iconTintColor,
+            iconScale = iconScale,
             isEditMode = isEditMode,
             unlockRevealTrigger = unlockRevealTrigger,
             getAppIcon = getAppIcon,
             onAppClick = onAppClick,
             onFolderClick = onFolderClick,
-            onLongPressIcon = onLongPressIcon
+            onRemoveAppFromHome = onRemoveAppFromHome,
+            onRemoveFolder = onRemoveFolder,
+            onLongPressIcon = onLongPressIcon,
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
         )
     }
 }
 
 @Composable
-fun Home2Page(
-    apps: List<AppEntry>,
+fun HomeExtraGridPage(
+    pageNumber: Int,
+    items: List<HomePageItem>,
     allInstalledApps: List<AppEntry>,
-    telemetry: DeviceTelemetry,
     glassMode: GlassMaterialMode,
     iconStyleMode: IconStyleMode,
     iconTintColor: Color,
+    iconScale: Float,
     isEditMode: Boolean,
     unlockRevealTrigger: Int,
     getAppIcon: (String, String) -> ImageBitmap?,
     onAppClick: (AppEntry) -> Unit,
+    onFolderClick: (AppFolder) -> Unit,
+    onRemoveAppFromHome: (AppEntry) -> Unit,
+    onRemoveFolder: (AppFolder) -> Unit,
     onLongPressIcon: () -> Unit,
     onTapEmptySpace: () -> Unit,
     onLongPressEmptySpace: () -> Unit,
     onPullDownSpotlight: () -> Unit,
-    onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val gridItems = remember(apps) {
-        apps.take(16).map { HomeGridItem.AppItem(it) } // 4x4 grid locked on 1 screen
-    }
-
     LockedHomePageContainer(
         isEditMode = isEditMode,
         onTapEmptySpace = onTapEmptySpace,
         onLongPressEmptySpace = onLongPressEmptySpace,
         onPullDownSpotlight = onPullDownSpotlight,
-        modifier = modifier.testTag("home_2_page")
+        modifier = modifier.testTag("home_${pageNumber}_page")
     ) {
-        Gt50CompactTelemetryWidget(
-            glassMode = glassMode,
-            telemetry = telemetry,
-            onBadgeClick = onOpenSettings,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(128.dp)
-                .clipToBounds()
-        )
-
-        Spacer(modifier = Modifier.height(14.dp))
-
-        LockedFourByFourGrid(
-            items = gridItems,
+        // Full 4x6 grid (24 slots) without widgets consuming rows
+        LockedIosAppGrid(
+            items = items.take(24),
+            rowCount = 6,
             allInstalledApps = allInstalledApps,
             glassMode = glassMode,
             iconStyleMode = iconStyleMode,
             iconTintColor = iconTintColor,
+            iconScale = iconScale,
             isEditMode = isEditMode,
             unlockRevealTrigger = unlockRevealTrigger,
             getAppIcon = getAppIcon,
             onAppClick = onAppClick,
-            onFolderClick = {},
-            onLongPressIcon = onLongPressIcon
+            onFolderClick = onFolderClick,
+            onRemoveAppFromHome = onRemoveAppFromHome,
+            onRemoveFolder = onRemoveFolder,
+            onLongPressIcon = onLongPressIcon,
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
         )
     }
 }
@@ -238,14 +241,14 @@ private fun LockedHomePageContainer(
     onLongPressEmptySpace: () -> Unit,
     onPullDownSpotlight: () -> Unit,
     modifier: Modifier = Modifier,
-    content: @Composable () -> Unit
+    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
     Column(
         modifier = modifier
             .fillMaxSize()
             .windowInsetsPadding(WindowInsets.navigationBars)
-            .padding(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 176.dp)
+            .padding(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 136.dp)
             .pointerInput(isEditMode) {
                 detectTapGestures(
                     onTap = { if (isEditMode) onTapEmptySpace() },
@@ -269,21 +272,21 @@ private fun LockedHomePageContainer(
                         }
                     }
                 )
-            }
-    ) {
-        content()
-    }
+            },
+        content = content
+    )
 }
 
 @Composable
 private fun SmartStackWidget(
     glassMode: GlassMaterialMode,
     telemetry: DeviceTelemetry,
+    weeklyScreenTimeHours: List<Pair<String, Float>>,
     modifier: Modifier = Modifier
 ) {
     val scope = rememberCoroutineScope()
     val stackPagerState = rememberPagerState(pageCount = { 4 })
-    val stackFling = PagerDefaults.flingBehavior(
+    val stackFling = androidx.compose.foundation.pager.PagerDefaults.flingBehavior(
         state = stackPagerState,
         snapAnimationSpec = spring(
             dampingRatio = Spring.DampingRatioNoBouncy,
@@ -318,7 +321,7 @@ private fun SmartStackWidget(
                     0 -> SmartStackWeatherCard()
                     1 -> SmartStackGtBatteryCard(telemetry)
                     2 -> SmartStackCalendarCard()
-                    else -> SmartStackScreenTimeCard()
+                    else -> SmartStackScreenTimeCard(weeklyScreenTimeHours)
                 }
             }
 
@@ -354,7 +357,7 @@ private fun SmartStackWeatherCard() {
         verticalArrangement = Arrangement.Center
     ) {
         Text(
-            text = "JAKARTA SELATAN • CUACA",
+            text = "CUACA LOKAL • RINGKASAN",
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.SemiBold,
             letterSpacing = 0.8.sp,
@@ -500,7 +503,17 @@ private fun SmartStackCalendarCard() {
 }
 
 @Composable
-private fun SmartStackScreenTimeCard() {
+private fun SmartStackScreenTimeCard(weeklyScreenTimeHours: List<Pair<String, Float>>) {
+    val avgHours = remember(weeklyScreenTimeHours) {
+        val sum = weeklyScreenTimeHours.sumOf { it.second.toDouble() }.toFloat()
+        sum / weeklyScreenTimeHours.size.coerceAtLeast(1)
+    }
+    val hrs = avgHours.toInt()
+    val mins = ((avgHours - hrs) * 60f).toInt().coerceIn(0, 59)
+    val totalHrs = remember(weeklyScreenTimeHours) {
+        weeklyScreenTimeHours.sumOf { it.second.toDouble() }.toFloat()
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -508,7 +521,7 @@ private fun SmartStackScreenTimeCard() {
         verticalArrangement = Arrangement.Center
     ) {
         Text(
-            text = "DURASI LAYAR • iOS STYLE",
+            text = "DURASI LAYAR • ESTIMASI MINGGUAN",
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.SemiBold,
             letterSpacing = 0.8.sp,
@@ -517,7 +530,7 @@ private fun SmartStackScreenTimeCard() {
         Spacer(modifier = Modifier.height(4.dp))
         Row(verticalAlignment = Alignment.Bottom) {
             Text(
-                text = "4j 18m",
+                text = "${hrs}j ${mins}m",
                 fontFamily = OutfitFontFamily,
                 fontWeight = FontWeight.Light,
                 fontSize = 32.sp,
@@ -526,7 +539,7 @@ private fun SmartStackScreenTimeCard() {
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = "↓ 12% vs kemarin",
+                text = "rata-rata / hari",
                 style = MaterialTheme.typography.labelSmall,
                 color = MintCharge,
                 modifier = Modifier.padding(bottom = 4.dp)
@@ -534,7 +547,7 @@ private fun SmartStackScreenTimeCard() {
         }
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            text = "Game 1j 50m • Sosial 1j 25m",
+            text = "Total 7 hari: ${"%.1f".format(totalHrs)} jam • Ketuk kartu untuk ganti",
             style = MaterialTheme.typography.labelSmall,
             color = Color.White.copy(alpha = 0.70f),
             maxLines = 1,
@@ -544,143 +557,25 @@ private fun SmartStackScreenTimeCard() {
 }
 
 @Composable
-private fun Gt50CompactTelemetryWidget(
-    glassMode: GlassMaterialMode,
-    telemetry: DeviceTelemetry,
-    onBadgeClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    // Sibling background layer inside LiquidGlassContainer ensures zero blurry/double Text
-    LiquidGlassContainer(
-        glassMode = glassMode,
-        modifier = modifier
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text(
-                        text = "INFINIX GT 50 PRO",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.8.sp,
-                        color = CyanRefraction
-                    )
-                    Text(
-                        text = "Status Sistem & Baterai",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(AmberSun.copy(alpha = 0.25f))
-                        .border(1.dp, AmberSun.copy(alpha = 0.45f), CircleShape)
-                        .clickable(onClick = onBadgeClick)
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                        .testTag("home2_lab_badge")
-                ) {
-                    Text(
-                        text = "${telemetry.refreshRateHz}Hz • Lab",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFFFDBA74)
-                    )
-                }
-            }
-
-            val usedRam = (telemetry.totalRamGb - telemetry.availableRamGb).coerceAtLeast(1.2f)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                TelemetrySubTile(
-                    label = "Baterai",
-                    value = "${telemetry.batteryPercent}%",
-                    sub = "${telemetry.batteryCapacityMah}mAh",
-                    valueColor = MintCharge,
-                    modifier = Modifier.weight(1f)
-                )
-                TelemetrySubTile(
-                    label = "RAM",
-                    value = "${"%.1f".format(usedRam)} GB",
-                    sub = "/ ${telemetry.totalRamGb.toInt()}GB",
-                    valueColor = CyanRefraction,
-                    modifier = Modifier.weight(1f)
-                )
-                TelemetrySubTile(
-                    label = "Cooling",
-                    value = "144Hz",
-                    sub = "HydroFlow",
-                    valueColor = AmberSun,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun TelemetrySubTile(
-    label: String,
-    value: String,
-    sub: String,
-    valueColor: Color,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(Color(0x1CFFFFFF))
-            .padding(vertical = 6.dp, horizontal = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = Color.White.copy(alpha = 0.70f)
-        )
-        Text(
-            text = value,
-            fontFamily = OutfitFontFamily,
-            fontWeight = FontWeight.Bold,
-            fontSize = 14.sp,
-            color = valueColor
-        )
-        Text(
-            text = sub,
-            style = MaterialTheme.typography.labelSmall,
-            color = Color.White.copy(alpha = 0.52f),
-            maxLines = 1
-        )
-    }
-}
-
-@Composable
-private fun LockedFourByFourGrid(
-    items: List<HomeGridItem>,
+private fun LockedIosAppGrid(
+    items: List<HomePageItem>,
+    rowCount: Int,
     allInstalledApps: List<AppEntry>,
     glassMode: GlassMaterialMode,
     iconStyleMode: IconStyleMode,
     iconTintColor: Color,
+    iconScale: Float,
     isEditMode: Boolean,
     unlockRevealTrigger: Int,
     getAppIcon: (String, String) -> ImageBitmap?,
     onAppClick: (AppEntry) -> Unit,
     onFolderClick: (AppFolder) -> Unit,
-    onLongPressIcon: () -> Unit
+    onRemoveAppFromHome: (AppEntry) -> Unit,
+    onRemoveFolder: (AppFolder) -> Unit,
+    onLongPressIcon: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    val rows = remember(items) { items.chunked(4) }
+    val rows = remember(items, rowCount) { items.chunked(4).take(rowCount) }
     val infiniteJiggle = rememberInfiniteTransition(label = "jiggleTransition")
     val jiggleAngle by infiniteJiggle.animateFloat(
         initialValue = -1.6f,
@@ -692,83 +587,205 @@ private fun LockedFourByFourGrid(
         label = "jiggleAngle"
     )
 
-    Column(
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        rows.forEachIndexed { rowIdx, rowItems ->
-            // Staggered cascade entrance per row (~30ms/row) on unlock
-            val rowScale = remember { Animatable(1f) }
-            val rowAlpha = remember { Animatable(1f) }
-            val rowOffsetY = remember { Animatable(0f) }
+    BoxWithConstraints(modifier = modifier) {
+        val horizontalSpacing = 12.dp
+        val colWidth = ((maxWidth - horizontalSpacing * 3) / 4f).coerceAtLeast(52.dp)
+        val verticalSpacing = if (rowCount >= 6) 8.dp else 12.dp
+        val rowHeight = ((maxHeight - verticalSpacing * (rowCount - 1).coerceAtLeast(1)) / rowCount.coerceAtLeast(1))
+            .coerceAtLeast(70.dp)
 
-            LaunchedEffect(unlockRevealTrigger) {
-                if (unlockRevealTrigger > 0) {
-                    rowScale.snapTo(0.84f)
-                    rowAlpha.snapTo(0f)
-                    rowOffsetY.snapTo(26f)
-                    delay(rowIdx * 30L)
-                    rowScale.animateTo(1f, tween(300, easing = FastOutSlowInEasing))
-                    rowAlpha.animateTo(1f, tween(260))
-                    rowOffsetY.animateTo(0f, tween(300, easing = FastOutSlowInEasing))
+        // Clamp scaled icon cleanly so 4x6 grid never collides or clips 1-line labels
+        val maxIconByWidth = (colWidth - 8.dp).coerceAtLeast(44.dp)
+        val maxIconByHeight = (rowHeight - 24.dp).coerceAtLeast(44.dp)
+        val clampedCap = minOf(maxIconByWidth, maxIconByHeight)
+        val safeIconSize = (60.dp * iconScale.coerceIn(0.80f, 1.20f)).coerceIn(44.dp, clampedCap)
+
+        Column(
+            verticalArrangement = Arrangement.spacedBy(verticalSpacing),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            rows.forEachIndexed { rowIdx, rowItems ->
+                // Staggered cascade entrance per row (~30ms/row) on unlock
+                val rowScale = remember { Animatable(1f) }
+                val rowAlpha = remember { Animatable(1f) }
+                val rowOffsetY = remember { Animatable(0f) }
+
+                LaunchedEffect(unlockRevealTrigger) {
+                    if (unlockRevealTrigger > 0) {
+                        rowScale.snapTo(0.84f)
+                        rowAlpha.snapTo(0f)
+                        rowOffsetY.snapTo(26f)
+                        delay(rowIdx * 30L)
+                        rowScale.animateTo(1f, tween(300, easing = FastOutSlowInEasing))
+                        rowAlpha.animateTo(1f, tween(260))
+                        rowOffsetY.animateTo(0f, tween(300, easing = FastOutSlowInEasing))
+                    }
                 }
-            }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .graphicsLayer {
-                        scaleX = rowScale.value
-                        scaleY = rowScale.value
-                        alpha = rowAlpha.value
-                        translationY = rowOffsetY.value
-                    },
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                for (col in 0 until 4) {
-                    val item = rowItems.getOrNull(col)
-                    if (item != null) {
-                        val phaseOffset = if ((col % 2) == 0) 1f else -1f
-                        val tileModifier = Modifier
-                            .weight(1f)
-                            .graphicsLayer {
-                                rotationZ = if (isEditMode) jiggleAngle * phaseOffset else 0f
-                            }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(rowHeight)
+                        .graphicsLayer {
+                            scaleX = rowScale.value
+                            scaleY = rowScale.value
+                            alpha = rowAlpha.value
+                            translationY = rowOffsetY.value
+                        },
+                    horizontalArrangement = Arrangement.spacedBy(horizontalSpacing),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    for (col in 0 until 4) {
+                        val item = rowItems.getOrNull(col)
+                        if (item != null) {
+                            val phaseOffset = if ((col % 2) == 0) 1f else -1f
+                            val tileModifier = Modifier
+                                .weight(1f)
+                                .graphicsLayer {
+                                    rotationZ = if (isEditMode && item !is HomePageItem.InstallingItem) {
+                                        jiggleAngle * phaseOffset
+                                    } else {
+                                        0f
+                                    }
+                                }
 
-                        when (item) {
-                            is HomeGridItem.FolderItem -> {
-                                FolderGridTile(
-                                    folder = item.folder,
-                                    allApps = allInstalledApps,
-                                    glassMode = glassMode,
-                                    iconStyleMode = iconStyleMode,
-                                    iconTintColor = iconTintColor,
-                                    getAppIcon = getAppIcon,
-                                    onClick = { onFolderClick(item.folder) },
-                                    onLongPress = onLongPressIcon,
-                                    modifier = tileModifier
-                                )
+                            when (item) {
+                                is HomePageItem.FolderItem -> {
+                                    FolderGridTile(
+                                        folder = item.folder,
+                                        allApps = allInstalledApps,
+                                        glassMode = glassMode,
+                                        iconStyleMode = iconStyleMode,
+                                        iconTintColor = iconTintColor,
+                                        iconSize = safeIconSize,
+                                        isEditMode = isEditMode,
+                                        getAppIcon = getAppIcon,
+                                        onClick = { onFolderClick(item.folder) },
+                                        onLongPress = onLongPressIcon,
+                                        onRemoveClick = { onRemoveFolder(item.folder) },
+                                        modifier = tileModifier
+                                    )
+                                }
+                                is HomePageItem.AppItem -> {
+                                    AppGridTile(
+                                        app = item.app,
+                                        glassMode = glassMode,
+                                        iconStyleMode = iconStyleMode,
+                                        iconTintColor = iconTintColor,
+                                        iconBitmap = getAppIcon(item.app.packageName, item.app.activityName),
+                                        isEditMode = isEditMode,
+                                        iconSize = safeIconSize,
+                                        onClick = { onAppClick(item.app) },
+                                        onLongPress = onLongPressIcon,
+                                        onRemoveClick = { onRemoveAppFromHome(item.app) },
+                                        modifier = tileModifier
+                                    )
+                                }
+                                is HomePageItem.InstallingItem -> {
+                                    InstallingAppPlaceholderTile(
+                                        pending = item.pending,
+                                        iconSize = safeIconSize,
+                                        modifier = tileModifier
+                                    )
+                                }
                             }
-                            is HomeGridItem.AppItem -> {
-                                AppGridTile(
-                                    app = item.app,
-                                    glassMode = glassMode,
-                                    iconStyleMode = iconStyleMode,
-                                    iconTintColor = iconTintColor,
-                                    iconBitmap = getAppIcon(item.app.packageName, item.app.activityName),
-                                    isEditMode = isEditMode,
-                                    onClick = { onAppClick(item.app) },
-                                    onLongPress = onLongPressIcon,
-                                    modifier = tileModifier
-                                )
-                            }
+                        } else {
+                            Spacer(modifier = Modifier.weight(1f))
                         }
-                    } else {
-                        Spacer(modifier = Modifier.weight(1f))
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+fun InstallingAppPlaceholderTile(
+    pending: PendingAppInstall,
+    iconSize: Dp = 60.dp,
+    modifier: Modifier = Modifier
+) {
+    val waitingSpin = rememberInfiniteTransition(label = "waitingInstallSpin")
+    val spinAngle by waitingSpin.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1050, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "waitingAngle"
+    )
+    val animatedProgress by animateFloatAsState(
+        targetValue = pending.progress.coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        label = "installPieProgress"
+    )
+
+    val statusText = when (pending.state) {
+        AppInstallState.WAITING -> "Menunggu..."
+        AppInstallState.DOWNLOADING -> "Mengunduh..."
+        AppInstallState.INSTALLING -> "Memasang..."
+    }
+
+    Column(
+        modifier = modifier
+            .padding(vertical = 2.dp)
+            .testTag("installing_tile_${pending.sessionId}"),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier
+                .size(iconSize)
+                .clip(AppIconSquircleShape)
+                .background(Color(0xB8091020))
+                .border(1.dp, Color(0x3DFFFFFF), AppIconSquircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(modifier = Modifier.size(iconSize * 0.56f)) {
+                val diameter = size.minDimension
+                val ringStroke = 1.6.dp.toPx()
+
+                // Outer App Store style ring
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.28f),
+                    radius = (diameter - ringStroke) / 2f,
+                    style = Stroke(width = ringStroke)
+                )
+
+                if (pending.state == AppInstallState.WAITING || pending.progress <= 0.01f) {
+                    val arcInset = ringStroke * 1.4f
+                    drawArc(
+                        color = Color.White.copy(alpha = 0.85f),
+                        startAngle = spinAngle,
+                        sweepAngle = 95f,
+                        useCenter = false,
+                        topLeft = Offset(arcInset, arcInset),
+                        size = Size(diameter - arcInset * 2f, diameter - arcInset * 2f),
+                        style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round)
+                    )
+                } else {
+                    val pieInset = ringStroke * 2.1f
+                    val pieDia = (diameter - pieInset * 2f).coerceAtLeast(4f)
+                    drawArc(
+                        color = Color.White.copy(alpha = 0.88f),
+                        startAngle = -90f,
+                        sweepAngle = (animatedProgress * 360f).coerceIn(4f, 360f),
+                        useCenter = true,
+                        topLeft = Offset(pieInset, pieInset),
+                        size = Size(pieDia, pieDia)
+                    )
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(5.dp))
+        Text(
+            text = statusText,
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White.copy(alpha = 0.90f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
+        )
     }
 }
 
@@ -784,6 +801,7 @@ fun AppGridTile(
     iconSize: Dp = 60.dp,
     onClick: () -> Unit,
     onLongPress: () -> Unit,
+    onRemoveClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
@@ -812,20 +830,32 @@ fun AppGridTile(
             if (isEditMode) {
                 Box(
                     modifier = Modifier
-                        .offset(x = (-4).dp, y = (-4).dp)
-                        .size(20.dp)
+                        .offset(x = (-6).dp, y = (-6).dp)
+                        .size(24.dp)
                         .zIndex(10f)
                         .clip(CircleShape)
-                        .background(Color(0xFFE2E8F0))
-                        .border(1.dp, Color(0x330F172A), CircleShape),
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onRemoveClick()
+                        }
+                        .testTag("remove_home_app_${app.packageName}"),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Remove,
-                        contentDescription = "Mode Edit ${app.label}",
-                        tint = Color(0xFF0F172A),
-                        modifier = Modifier.size(14.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFFE2E8F0))
+                            .border(1.dp, Color(0x330F172A), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Remove,
+                            contentDescription = "Sembunyikan ${app.label} dari Home",
+                            tint = Color(0xFF0F172A),
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
                 }
             }
         }
@@ -849,15 +879,19 @@ private fun FolderGridTile(
     glassMode: GlassMaterialMode,
     iconStyleMode: IconStyleMode,
     iconTintColor: Color,
+    iconSize: Dp,
+    isEditMode: Boolean,
     getAppIcon: (String, String) -> ImageBitmap?,
     onClick: () -> Unit,
     onLongPress: () -> Unit,
+    onRemoveClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
     val previewApps = remember(folder.packageNames, allApps) {
         folder.packageNames.mapNotNull { pkg -> allApps.firstOrNull { it.packageName == pkg } }.take(4)
     }
+    val miniIconSize = (iconSize * 0.36f).coerceAtLeast(16.dp)
 
     Column(
         modifier = modifier
@@ -872,40 +906,74 @@ private fun FolderGridTile(
             .padding(vertical = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Box(
-            modifier = Modifier
-                .size(60.dp)
-                .clip(AppIconSquircleShape)
-                .background(
-                    if (glassMode == GlassMaterialMode.CLEAR) Color(0x36FFFFFF) else Color(0x52121A2E)
-                )
-                .border(1.dp, Color(0x55FFFFFF), AppIconSquircleShape)
-                .padding(5.dp)
-        ) {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier.fillMaxSize()
+        Box(contentAlignment = Alignment.TopStart) {
+            Box(
+                modifier = Modifier
+                    .size(iconSize)
+                    .clip(AppIconSquircleShape)
+                    .background(
+                        if (glassMode == GlassMaterialMode.CLEAR) Color(0x36FFFFFF) else Color(0x52121A2E)
+                    )
+                    .border(1.dp, Color(0x55FFFFFF), AppIconSquircleShape)
+                    .padding(5.dp)
             ) {
-                for (r in 0..1) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier.weight(1f).fillMaxWidth()
-                    ) {
-                        for (c in 0..1) {
-                            val app = previewApps.getOrNull(r * 2 + c)
-                            if (app != null) {
-                                SquircleAppIcon(
-                                    iconBitmap = getAppIcon(app.packageName, app.activityName),
-                                    label = app.label,
-                                    iconStyleMode = iconStyleMode,
-                                    tintColor = iconTintColor,
-                                    glassMaterialMode = glassMode,
-                                    size = 22.dp
-                                )
-                            } else {
-                                Spacer(modifier = Modifier.size(22.dp))
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    for (r in 0..1) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f).fillMaxWidth()
+                        ) {
+                            for (c in 0..1) {
+                                val app = previewApps.getOrNull(r * 2 + c)
+                                if (app != null) {
+                                    SquircleAppIcon(
+                                        iconBitmap = getAppIcon(app.packageName, app.activityName),
+                                        label = app.label,
+                                        iconStyleMode = iconStyleMode,
+                                        tintColor = iconTintColor,
+                                        glassMaterialMode = glassMode,
+                                        size = miniIconSize
+                                    )
+                                } else {
+                                    Spacer(modifier = Modifier.size(miniIconSize))
+                                }
                             }
                         }
+                    }
+                }
+            }
+            if (isEditMode) {
+                Box(
+                    modifier = Modifier
+                        .offset(x = (-6).dp, y = (-6).dp)
+                        .size(24.dp)
+                        .zIndex(10f)
+                        .clip(CircleShape)
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onRemoveClick()
+                        }
+                        .testTag("remove_home_folder_${folder.id}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFFE2E8F0))
+                            .border(1.dp, Color(0x330F172A), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Remove,
+                            contentDescription = "Bubarkan folder ${folder.title}",
+                            tint = Color(0xFF0F172A),
+                            modifier = Modifier.size(14.dp)
+                        )
                     }
                 }
             }
